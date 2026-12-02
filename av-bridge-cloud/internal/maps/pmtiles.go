@@ -34,6 +34,7 @@ const (
 	rootFetchLen = 16384
 
 	maxTileLen     = 4 << 20  // largest tile served
+	maxTileDecoded = 16 << 20 // largest tile after decompression
 	maxLeafLen     = 16 << 20 // largest (compressed) leaf directory read
 	maxDirDecoded  = 16 << 20 // largest decompressed directory
 	minEntryVarint = 4        // bytes per directory entry, at least one per field
@@ -476,15 +477,3 @@ func (a *archive) leaf(ctx context.Context, st *archiveState, off uint64, length
 	}
 }
 
-// contentEncoding is the HTTP Content-Encoding for the archive's tiles.
-func contentEncoding(c uint8) string {
-	switch c {
-	case compGzip:
-		return "gzip"
-	case compBrotli:
-		return "br"
-	case compZstd:
-		return "zstd"
-	}
-	return ""
-}

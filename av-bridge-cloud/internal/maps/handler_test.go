@@ -58,7 +58,13 @@ func serializeDir(entries []pmEntry, gz bool) []byte {
 // ETag.
 func writeTestArchive(t *testing.T, path string, tileBody []byte) {
 	t.Helper()
-	second := []byte("second-tile")
+	writeTestArchiveComp(t, path, tileBody, []byte("second-tile"), compNone)
+}
+
+// writeTestArchiveComp is writeTestArchive with the tile bodies stored as
+// given and the header's tile compression set to tileComp.
+func writeTestArchiveComp(t *testing.T, path string, tileBody, second []byte, tileComp uint8) {
+	t.Helper()
 	leaf := serializeDir([]pmEntry{
 		{TileID: zxyToID(1, 0, 0), Offset: 0, Length: uint32(len(tileBody)), RunLength: 1},
 		{TileID: zxyToID(2, 1, 1), Offset: uint64(len(tileBody)), Length: uint32(len(second)), RunLength: 1},
@@ -86,7 +92,7 @@ func writeTestArchive(t *testing.T, path string, tileBody []byte) {
 	le.PutUint64(h[64:], uint64(len(tileBody)+len(second)))
 	h[96] = 1 // clustered
 	h[97] = compGzip
-	h[98] = compNone
+	h[98] = tileComp
 	h[99] = tileTypeMVT
 	h[100], h[101] = 0, 2
 	putI32 := func(o int, v int32) { le.PutUint32(h[o:], uint32(v)) }
@@ -207,6 +213,37 @@ func TestTilesFromLocalArchive(t *testing.T) {
 	} {
 		if rec = get(t, mux, u); rec.Code != http.StatusBadRequest {
 			t.Errorf("%s: %d, want 400", u, rec.Code)
+		}
+	}
+}
+
+// Archives store tiles gzipped (the real UK extract does). The handler must
+// serve them decoded and without Content-Encoding: proxies in front of the
+// API (Next.js rewrites on Amplify) decode gzip but can keep the header,
+// which left the UAT map blank.
+func TestGzipTilesServedDecoded(t *testing.T) {
+	dir := t.TempDir()
+	plain := []byte("plain-mvt-bytes")
+	gz := func(b []byte) []byte {
+		var z bytes.Buffer
+		w := gzip.NewWriter(&z)
+		_, _ = w.Write(b)
+		_ = w.Close()
+		return z.Bytes()
+	}
+	writeTestArchiveComp(t, filepath.Join(dir, "uk.pmtiles"), gz(plain), gz([]byte("second-tile")), compGzip)
+	mux := newTestMux(New(Config{LocalDir: dir}, quietLog()))
+
+	for url, want := range map[string]string{
+		"/api/v1/maps/tiles/1/0/0.mvt": string(plain),
+		"/api/v1/maps/tiles/2/1/1.mvt": "second-tile",
+	} {
+		rec := get(t, mux, url)
+		if rec.Code != http.StatusOK || rec.Body.String() != want {
+			t.Errorf("%s: %d %q, want %q", url, rec.Code, rec.Body, want)
+		}
+		if ce := rec.Header().Get("Content-Encoding"); ce != "" {
+			t.Errorf("%s: Content-Encoding = %q, want none", url, ce)
 		}
 	}
 }

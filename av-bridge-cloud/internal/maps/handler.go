@@ -217,10 +217,17 @@ func (h *Handler) Tile(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	w.Header().Set("Content-Type", "application/x-protobuf")
-	if enc := contentEncoding(st.h.TileCompression); enc != "" {
-		w.Header().Set("Content-Encoding", enc)
+	// Serve plain MVT. Passing the archive's gzip through with a
+	// Content-Encoding header broke the map in UAT: the portal's proxy
+	// (Next.js rewrites on Amplify) decodes gzip but can keep the header, so
+	// the browser got undecodable bytes. Decoding here works behind any proxy.
+	plain, err := decompress(data, st.h.TileCompression, maxTileDecoded)
+	if err != nil {
+		h.tilesError(w, r, err)
+		return
 	}
+	data = plain
+	w.Header().Set("Content-Type", "application/x-protobuf")
 	// Tile bytes are fixed for an archive version and address.
 	w.Header().Set("ETag", `"`+st.version+"-"+strconv.FormatUint(zxyToID(z, x, y), 36)+`"`)
 	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
