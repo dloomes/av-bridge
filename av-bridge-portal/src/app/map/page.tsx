@@ -1,7 +1,7 @@
 "use client";
 
 // Map view — the geographic sibling of the overview page. Same fleet
-// polls, same tile row, but the middle of the page renders a Mapbox
+// polls, same tile row, but the middle of the page renders a MapLibre
 // map with a coloured pin per building instead of the tile grid.
 // Buildings without coordinates fall through to a list beneath the
 // map so nothing is invisible.
@@ -44,7 +44,7 @@ import type {
 import type { BuildingsMapEntry } from "@/components/buildings-map";
 import { PRODUCT_NAME } from "@/lib/brand";
 
-// Mapbox GL touches window at import time, so the whole map component
+// MapLibre GL touches window at import time, so the whole map component
 // has to skip SSR. This dynamic import keeps the rest of the page
 // server-rendered — the map only spins up in the browser.
 // Map height scales with viewport so a 4K panel is used properly rather
@@ -68,8 +68,6 @@ const BuildingsMap = dynamic(
     ),
   }
 );
-
-const MAPBOX_TOKEN = process.env.NEXT_PUBLIC_MAPBOX_TOKEN ?? "";
 
 // Worst-first precedence — matches the overview tile grid so the two
 // pages never disagree on which status a building shows.
@@ -335,7 +333,6 @@ export default function MapPage() {
               ) : (
                 <BuildingsMap
                   entries={entries}
-                  mapboxToken={MAPBOX_TOKEN}
                   className={MAP_HEIGHT_CLASSES}
                 />
               )}

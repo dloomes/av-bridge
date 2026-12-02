@@ -1,27 +1,86 @@
 "use client";
 
-// BuildingsMap renders a Mapbox map with a coloured pin per building. It
+// BuildingsMap renders a MapLibre map with a coloured pin per building. It
 // lives in its own file so /map and other consumers can dynamic-import
-// it with { ssr: false } — Mapbox GL touches `window` and DOM APIs on
+// it with { ssr: false } — MapLibre GL touches `window` and DOM APIs on
 // module load, which trips Next.js's server render pass otherwise.
+//
+// Everything the map loads is self-hosted: vector tiles (a UK extract of
+// the Protomaps OpenStreetMap basemap) come from the cloud's
+// /api/v1/maps/tiles endpoint, with the bearer header added in
+// transformRequest; glyphs and sprites are static files under
+// public/maps. No map data goes to a third-party map service.
 //
 // Data contract: caller passes buildings (already coord-filtered) and a
 // map of building_name → worst device status. Anything without both
 // lat/lon is expected to be filtered upstream; we still guard here.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import Map, {
+  AttributionControl,
   Marker,
   NavigationControl,
   Popup,
   type MapRef,
-} from "react-map-gl";
-import type { LngLatBoundsLike } from "mapbox-gl";
-import "mapbox-gl/dist/mapbox-gl.css";
+} from "react-map-gl/maplibre";
+import type {
+  LngLatBoundsLike,
+  RequestTransformFunction,
+  StyleSpecification,
+} from "maplibre-gl";
+import "maplibre-gl/dist/maplibre-gl.css";
+import { layers, namedFlavor } from "@protomaps/basemaps";
 import { AlertCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { API_BASE, api, authHeaders, type MapTileJSON } from "@/lib/api";
 import type { BuildingRow, DeviceStatus } from "@/lib/types";
+
+export const MAP_ATTRIBUTION = "© OpenStreetMap contributors · Protomaps";
+
+// Source name the Protomaps layers point at.
+const SOURCE = "protomaps";
+
+// absoluteUrl resolves a path against the API origin (same origin unless
+// NEXT_PUBLIC_AV_BRIDGE_HTTP points elsewhere). MapLibre needs absolute
+// URLs for tiles, glyphs and sprites.
+function absoluteUrl(path: string, base = API_BASE): string {
+  return new URL(base + path, window.location.origin).toString();
+}
+
+function buildStyle(tj: MapTileJSON, dark: boolean): StyleSpecification {
+  const origin = window.location.origin;
+  return {
+    version: 8,
+    glyphs: `${origin}/maps/fonts/{fontstack}/{range}.pbf`,
+    sprite: `${origin}/maps/sprites/${dark ? "dark" : "light"}`,
+    sources: {
+      [SOURCE]: {
+        type: "vector",
+        tiles: tj.tiles.map((t) => absoluteUrl(t)),
+        minzoom: tj.minzoom,
+        maxzoom: tj.maxzoom,
+        bounds: tj.bounds,
+      },
+    },
+    layers: layers(SOURCE, namedFlavor(dark ? "dark" : "light"), { lang: "en" }),
+  };
+}
+
+// useDarkClass tracks the `dark` class on <html> (the wall display sets
+// it) so the base map follows the portal theme.
+function useDarkClass(): boolean {
+  const [dark, setDark] = useState(false);
+  useEffect(() => {
+    const root = document.documentElement;
+    const update = () => setDark(root.classList.contains("dark"));
+    update();
+    const obs = new MutationObserver(update);
+    obs.observe(root, { attributes: true, attributeFilter: ["class"] });
+    return () => obs.disconnect();
+  }, []);
+  return dark;
+}
 
 // Worst-first — the same precedence the overview tiles use. Consuming
 // pages compute per-building worst status via the shared helper so the
@@ -64,18 +123,50 @@ export interface BuildingsMapEntry {
 
 interface BuildingsMapProps {
   entries: BuildingsMapEntry[];
-  mapboxToken: string;
   className?: string;
 }
 
-export function BuildingsMap({ entries, mapboxToken, className }: BuildingsMapProps) {
+export function BuildingsMap({ entries, className }: BuildingsMapProps) {
   const mapRef = useRef<MapRef | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   // The map is only safe to command (fitBounds, flyTo) after its `load`
-  // event fires — before then the underlying mapbox-gl instance rejects
+  // event fires — before then the underlying maplibre-gl instance rejects
   // camera calls silently. We track load state so the fit-to-bounds
   // effect can wait for the map to be ready on first mount.
   const [mapLoaded, setMapLoaded] = useState(false);
+  const dark = useDarkClass();
+
+  // Map setup: the cloud's tiles.json says whether this server has map
+  // tiles at all. Any failure (404 = not set up, or unreachable) shows the
+  // "map isn't set up" panel instead of a broken map.
+  const [tiles, setTiles] = useState<
+    { state: "loading" } | { state: "ready"; tj: MapTileJSON } | { state: "unavailable" }
+  >({ state: "loading" });
+  useEffect(() => {
+    const ctl = new AbortController();
+    api
+      .getMapTiles(ctl.signal)
+      .then((tj) => setTiles({ state: "ready", tj }))
+      .catch((e: unknown) => {
+        if ((e as Error)?.name === "AbortError") return;
+        setTiles({ state: "unavailable" });
+      });
+    return () => ctl.abort();
+  }, []);
+
+  const mapStyle = useMemo(
+    () => (tiles.state === "ready" ? buildStyle(tiles.tj, dark) : null),
+    [tiles, dark]
+  );
+
+  // Tile requests go to our API, so they carry the session's bearer token
+  // (and the vendor customer scope). Nothing else gets the header.
+  const transformRequest = useCallback<RequestTransformFunction>((url) => {
+    if (url.startsWith(absoluteUrl("/api/v1/maps/"))) {
+      return { url, headers: authHeaders() };
+    }
+    return undefined;
+  }, []);
 
   // Filter down to plottable entries once — a caller might pass rows
   // whose coords haven't been set yet.
@@ -133,7 +224,18 @@ export function BuildingsMap({ entries, mapboxToken, className }: BuildingsMapPr
     }
   }, [bounds, plottable, mapLoaded]);
 
-  if (!mapboxToken) {
+  if (tiles.state === "loading") {
+    return (
+      <div
+        className={cn(
+          "min-h-[420px] animate-pulse rounded-lg border border-border bg-muted/30",
+          className
+        )}
+      />
+    );
+  }
+
+  if (tiles.state === "unavailable" || !mapStyle) {
     return (
       <div
         className={cn(
@@ -147,10 +249,11 @@ export function BuildingsMap({ entries, mapboxToken, className }: BuildingsMapPr
       >
         <div className="max-w-md space-y-2">
           <AlertCircle className="mx-auto h-8 w-8 text-muted-foreground" />
-          <div className="text-sm font-medium">Map isn&apos;t configured yet</div>
+          <div className="text-sm font-medium">The map isn&apos;t set up on this portal</div>
           <p className="text-xs text-muted-foreground">
-            Ops needs to set <code>NEXT_PUBLIC_MAPBOX_TOKEN</code> on the
-            portal deploy before the map view can render.
+            The map tiles aren&apos;t available from the server. Ops need to
+            upload the UK map files and set <code>MAPS_BUCKET</code> on the
+            cloud service.
           </p>
         </div>
       </div>
@@ -191,21 +294,23 @@ export function BuildingsMap({ entries, mapboxToken, className }: BuildingsMapPr
     >
       <Map
         ref={mapRef}
-        mapboxAccessToken={mapboxToken}
-        // Standard full-colour streets style — roads, land use, and
-        // labels all in their natural palette. Swap for outdoors-v12
-        // if terrain becomes useful; light-v11 was the muted default
-        // we started with.
-        mapStyle="mapbox://styles/mapbox/streets-v12"
+        // Protomaps basemap (light, or dark when the portal is dark) over
+        // our own UK tile archive.
+        mapStyle={mapStyle}
+        transformRequest={transformRequest}
         initialViewState={{
           longitude: plottable[0].building.longitude!,
           latitude: plottable[0].building.latitude!,
           zoom: 10,
         }}
         style={{ width: "100%", height: "100%" }}
-        attributionControl={true}
+        attributionControl={false}
         onLoad={() => setMapLoaded(true)}
+        // A failed tile (network blip, expired session) shouldn't take
+        // the page down; MapLibre retries on the next pan/zoom.
+        onError={(e) => console.warn("map:", e.error?.message ?? e)}
       >
+        <AttributionControl customAttribution={MAP_ATTRIBUTION} compact={false} />
         <NavigationControl position="top-right" showCompass={false} />
         {plottable.map((e) => {
           const tint = STATUS_TINT[e.worst];
@@ -242,7 +347,7 @@ export function BuildingsMap({ entries, mapboxToken, className }: BuildingsMapPr
             onClose={() => setOpenId(null)}
             closeButton={true}
             closeOnClick={false}
-            className="[&_.mapboxgl-popup-content]:rounded-md [&_.mapboxgl-popup-content]:bg-card [&_.mapboxgl-popup-content]:text-foreground [&_.mapboxgl-popup-content]:shadow-lg [&_.mapboxgl-popup-content]:border [&_.mapboxgl-popup-content]:border-border [&_.mapboxgl-popup-tip]:!border-t-card"
+            className="[&_.maplibregl-popup-content]:rounded-md [&_.maplibregl-popup-content]:bg-card [&_.maplibregl-popup-content]:text-foreground [&_.maplibregl-popup-content]:shadow-lg [&_.maplibregl-popup-content]:border [&_.maplibregl-popup-content]:border-border [&_.maplibregl-popup-tip]:!border-t-card"
           >
             <div className="min-w-[220px] space-y-2 p-1">
               <div className="flex items-start justify-between gap-3">

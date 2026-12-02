@@ -23,6 +23,10 @@ locals {
     { name = "BRANDED_DOMAIN", value = local.app_domain },
   ]
 
+  # Self-hosted map assets (tiles + postcode index). Only web serves the
+  # portal API, so only web gets MAPS_BUCKET and read access.
+  maps_bucket = "${var.name_prefix}-maps"
+
   entra_redirect_uri = "https://${local.app_domain}/api/v1/auth/entra/vendor/callback"
 }
 
@@ -342,7 +346,9 @@ module "cloud_web" {
   cloud_base_url                 = local.api_url
   access_domain                  = local.access_domain
 
-  extra_environment = local.cloud_extra_environment
+  extra_environment = concat(local.cloud_extra_environment, [
+    { name = "MAPS_BUCKET", value = local.maps_bucket },
+  ])
 }
 
 module "cloud_worker" {
@@ -408,6 +414,20 @@ module "cloud_worker" {
 }
 
 # -----------------------------------------------------------------------------
+# Self-hosted UK map tiles and postcode lookup (replaces Mapbox)
+# -----------------------------------------------------------------------------
+# Private bucket read by the web task role; filled with
+# av-bridge-ops/scripts/maps-build-assets.sh.
+
+module "maps" {
+  source = "../../modules/maps-bucket"
+
+  bucket_name             = local.maps_bucket
+  reader_role_names       = [module.cloud_web.task_role_name]
+  noncurrent_version_days = 90
+}
+
+# -----------------------------------------------------------------------------
 # Portal (Amplify) at app.involvecloud.com + *.app.involvecloud.com
 # -----------------------------------------------------------------------------
 #
@@ -440,7 +460,6 @@ module "portal" {
     NEXT_PUBLIC_AV_BRIDGE_WS             = local.ws_url
     NEXT_PUBLIC_AV_BRIDGE_ENV            = "production"
     NEXT_PUBLIC_AV_BRIDGE_BRANDED_DOMAIN = local.app_domain
-    NEXT_PUBLIC_MAPBOX_TOKEN             = var.mapbox_public_token
 
     # Mock-JWT sign-in presets stay hidden (the cloud refuses them anyway:
     # ALLOW_MOCK_JWT is never set in prod).

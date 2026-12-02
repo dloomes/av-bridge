@@ -198,7 +198,7 @@ class ApiError extends Error {
   }
 }
 
-function authHeaders(): Record<string, string> {
+export function authHeaders(): Record<string, string> {
   const headers: Record<string, string> = {};
   if (displayToken) {
     headers["Authorization"] = `Bearer ${displayToken}`;
@@ -1063,7 +1063,64 @@ function collectorLogQuery(f: CollectorLogFilter): string {
 
 const ROADMAP_ED = "/api/v1/helpdesk/roadmap";
 
+// Self-hosted maps (cloud internal/maps). tiles.json describes the UK
+// vector tile archive; its tile URL is relative to the API origin and
+// carries the archive version so tiles cache as immutable.
+export interface MapTileJSON {
+  version: string;
+  tiles: string[];
+  minzoom: number;
+  maxzoom: number;
+  bounds: [number, number, number, number];
+  attribution: string;
+}
+
+export interface PostcodeHit {
+  postcode: string;
+  lat: number;
+  lon: number;
+}
+
+// Outcome of a postcode lookup. code mirrors the cloud's error codes:
+// invalid_postcode, not_found, northern_ireland, unavailable.
+export type PostcodeLookup =
+  | ({ ok: true } & PostcodeHit)
+  | { ok: false; code: string; message: string };
+
+// lookupPostcode asks the cloud for a GB postcode's coordinates (OS
+// Code-Point Open, served from our own storage).
+export async function lookupPostcode(q: string): Promise<PostcodeLookup> {
+  let res: Response;
+  try {
+    res = await fetchWithRetry(
+      `${API_BASE}/api/v1/maps/postcode?q=${encodeURIComponent(q)}`,
+      { headers: authHeaders(), cache: "no-store" }
+    );
+  } catch {
+    return { ok: false, code: "unavailable", message: "Postcode lookup failed - check your connection." };
+  }
+  if (res.ok) {
+    const hit = (await res.json()) as PostcodeHit;
+    return { ok: true, ...hit };
+  }
+  if (res.status === 401) handle401IfSessionDeath("/api/v1/maps/postcode");
+  let body: { error?: string; message?: string } = {};
+  try {
+    body = await res.json();
+  } catch {}
+  return {
+    ok: false,
+    code: body.error ?? (res.status === 404 ? "not_found" : "unavailable"),
+    message: body.message ?? `Postcode lookup failed (${res.status}).`,
+  };
+}
+
 export const api = {
+  // -- maps --------------------------------------------------------------------
+  // Throws (404) when the server has no map tiles configured.
+  getMapTiles: (signal?: AbortSignal) =>
+    request<MapTileJSON>("/api/v1/maps/tiles.json", { signal }),
+
   // -- roadmap -----------------------------------------------------------------
   getRoadmap: (signal?: AbortSignal) =>
     request<Roadmap>("/api/v1/roadmap", { signal }),

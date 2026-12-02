@@ -1,9 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { Loader2, MapPin } from "lucide-react";
+import { Loader2, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { api } from "@/lib/api";
+import { api, lookupPostcode } from "@/lib/api";
 import type { BusinessUnit } from "@/lib/api";
 import type { NamedRow } from "@/lib/types";
 
@@ -23,8 +23,6 @@ export interface HierarchyEditInitial {
   longitude?: number;
   business_unit_id?: string;
 }
-
-const MAPBOX_TOKEN = process.env.NEXT_PUBLIC_MAPBOX_TOKEN ?? "";
 
 interface HierarchyFormProps {
   kind: HierarchyKind;
@@ -78,8 +76,12 @@ export function HierarchyForm({
   const [longitude, setLongitude] = useState(
     typeof initial?.longitude === "number" ? String(initial.longitude) : ""
   );
-  const [geocoding, setGeocoding] = useState(false);
-  const [geocodeError, setGeocodeError] = useState<string | null>(null);
+  // Postcode lookup fills the coordinates from OS Code-Point Open, served
+  // by our own cloud (no third-party geocoder). GB only.
+  const [postcode, setPostcode] = useState("");
+  const [lookingUp, setLookingUp] = useState(false);
+  const [lookupError, setLookupError] = useState<string | null>(null);
+  const [lookupHit, setLookupHit] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -122,39 +124,43 @@ export function HierarchyForm({
     return { ok: true, both_blank: false, lat, lon };
   };
 
-  const handleGeocode = async () => {
-    if (!MAPBOX_TOKEN) {
-      setGeocodeError("Mapbox token not configured — enter coords manually.");
+  const handleFindPostcode = async () => {
+    const q = postcode.trim();
+    setLookupHit(null);
+    if (!q) {
+      setLookupError("Enter a postcode first.");
       return;
     }
-    if (!address.trim()) {
-      setGeocodeError("Enter an address first.");
+    if (/^bt/i.test(q.replace(/\s+/g, ""))) {
+      setLookupError("Northern Ireland postcodes aren't included — enter coordinates manually.");
       return;
     }
-    setGeocodeError(null);
-    setGeocoding(true);
+    setLookupError(null);
+    setLookingUp(true);
     try {
-      // Mapbox Geocoding v5. limit=1 gives us the best-match feature;
-      // types=address,poi keeps us on the "specific place" side rather
-      // than region-level matches, which would drop a pin somewhere
-      // useless like the middle of a city.
-      const url =
-        `https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(address.trim())}.json` +
-        `?access_token=${encodeURIComponent(MAPBOX_TOKEN)}&limit=1&types=address,poi`;
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`Mapbox returned ${res.status}`);
-      const body = (await res.json()) as {
-        features: Array<{ center: [number, number] }>;
-      };
-      const hit = body.features?.[0];
-      if (!hit) throw new Error("No match for that address.");
-      const [lon, lat] = hit.center;
-      setLatitude(lat.toFixed(6));
-      setLongitude(lon.toFixed(6));
-    } catch (e) {
-      setGeocodeError((e as Error).message);
+      const r = await lookupPostcode(q);
+      if (r.ok) {
+        setLatitude(r.lat.toFixed(6));
+        setLongitude(r.lon.toFixed(6));
+        setPostcode(r.postcode);
+        setLookupHit(r.postcode);
+        return;
+      }
+      switch (r.code) {
+        case "northern_ireland":
+          setLookupError("Northern Ireland postcodes aren't included — enter coordinates manually.");
+          break;
+        case "invalid_postcode":
+          setLookupError("That isn't a valid UK postcode.");
+          break;
+        case "not_found":
+          setLookupError(`Postcode ${q.toUpperCase()} wasn't found. Check it, or enter coordinates manually.`);
+          break;
+        default:
+          setLookupError("Postcode lookup isn't available right now — enter coordinates manually.");
+      }
     } finally {
-      setGeocoding(false);
+      setLookingUp(false);
     }
   };
 
@@ -349,22 +355,62 @@ export function HierarchyForm({
             />
           </div>
           <div className="space-y-2 rounded-md border border-border bg-muted/20 p-3">
-            <div className="flex items-center justify-between">
-              <label className={labelClass}>Map coordinates (optional)</label>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={handleGeocode}
-                disabled={geocoding || !address.trim()}
+            <label className={labelClass}>Map coordinates (optional)</label>
+            <div>
+              <label
+                htmlFor="building-postcode"
+                className="text-[10px] uppercase tracking-wide text-muted-foreground"
               >
-                {geocoding ? (
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                ) : (
-                  <MapPin className="h-3 w-3" />
-                )}
-                Geocode from address
-              </Button>
+                Postcode
+              </label>
+              <div className="flex gap-2">
+                <input
+                  id="building-postcode"
+                  className={inputClass}
+                  value={postcode}
+                  onChange={(e) => {
+                    setPostcode(e.target.value);
+                    setLookupError(null);
+                    setLookupHit(null);
+                  }}
+                  onKeyDown={(e) => {
+                    // Enter finds the postcode rather than submitting the form.
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void handleFindPostcode();
+                    }
+                  }}
+                  placeholder="SW1A 1AA"
+                  autoComplete="postal-code"
+                  autoCapitalize="characters"
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-9 shrink-0"
+                  onClick={handleFindPostcode}
+                  disabled={lookingUp || !postcode.trim()}
+                >
+                  {lookingUp ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Search className="h-3 w-3" />
+                  )}
+                  Find
+                </Button>
+              </div>
+              {lookupHit && (
+                <p className="mt-1 text-[11px] text-muted-foreground">
+                  Coordinates set from {lookupHit}.
+                </p>
+              )}
+              {lookupError && (
+                <p className="mt-1 text-xs [color:hsl(var(--destructive))]">{lookupError}</p>
+              )}
+              <p className="mt-1 text-[10px] text-muted-foreground">
+                Great Britain only. Contains OS data © Crown copyright and database right.
+              </p>
             </div>
             <div className="grid grid-cols-2 gap-2">
               <div>
@@ -392,14 +438,10 @@ export function HierarchyForm({
                 />
               </div>
             </div>
-            {geocodeError && (
-              <div className="text-xs [color:hsl(var(--destructive))]">
-                {geocodeError}
-              </div>
-            )}
             <p className="text-[11px] text-muted-foreground">
-              Buildings with coordinates appear as pins on the Map view.
-              Leave both blank to hide from the map.
+              Find by postcode or type the coordinates. Buildings with
+              coordinates appear as pins on the Map view; leave both blank
+              to hide from the map.
             </p>
           </div>
         </>

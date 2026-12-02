@@ -823,8 +823,6 @@ const BuildingsMap = dynamic(() => import("@/components/buildings-map").then((m)
   loading: () => <div className="h-80 animate-pulse rounded-md bg-muted/60" />,
 });
 
-const MAPBOX_TOKEN = process.env.NEXT_PUBLIC_MAPBOX_TOKEN ?? "";
-
 function MapWidget() {
   const devices = usePolling(() => sharedDevices(), REFRESH_MS);
   const buildings = usePolling<BuildingRow[]>((s) => api.listBuildings(s), 5 * 60_000);
@@ -853,10 +851,9 @@ function MapWidget() {
       })
       .filter((e) => e.totals.total > 0);
   }, [devices.data, buildings.data]);
-  if (!MAPBOX_TOKEN) return <Empty>The map isn&apos;t set up on this portal.</Empty>;
   return (
     <Load state={{ data: devices.data && buildings.data ? entries : null, error: devices.error ?? buildings.error }}>
-      {(e) => <BuildingsMap entries={e} mapboxToken={MAPBOX_TOKEN} className="h-80 min-h-[18rem] w-full rounded-md" />}
+      {(e) => <BuildingsMap entries={e} className="h-80 min-h-[18rem] w-full rounded-md" />}
     </Load>
   );
 }

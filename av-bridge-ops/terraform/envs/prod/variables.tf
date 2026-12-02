@@ -76,12 +76,6 @@ variable "dmarc_rua" {
   default     = ""
 }
 
-variable "mapbox_public_token" {
-  description = "Mapbox public access token for the portal's map view (URL-restricted in the Mapbox dashboard). Empty = map view shows an 'add a token' hint."
-  type        = string
-  default     = ""
-}
-
 variable "alert_email" {
   description = "Address that receives production alarm emails (SNS subscription; must be confirmed)."
   type        = string

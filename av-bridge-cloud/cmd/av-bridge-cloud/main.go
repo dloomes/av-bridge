@@ -20,6 +20,7 @@ import (
 	"github.com/dloomes/av-bridge-cloud/internal/config"
 	"github.com/dloomes/av-bridge-cloud/internal/db"
 	"github.com/dloomes/av-bridge-cloud/internal/ingest"
+	"github.com/dloomes/av-bridge-cloud/internal/maps"
 	"github.com/dloomes/av-bridge-cloud/internal/nightly"
 	"github.com/dloomes/av-bridge-cloud/internal/notify"
 	"github.com/dloomes/av-bridge-cloud/internal/portalapi"
@@ -324,6 +325,12 @@ func main() {
 			WSHub:         hub,
 			EntraVendor:   entraVendor,
 			EntraCustomer: entraCustomer,
+			Maps: maps.New(maps.Config{
+				Bucket:       cfg.MapsBucket,
+				LocalDir:     cfg.MapsLocalDir,
+				TilesKey:     cfg.MapsTilesKey,
+				PostcodesKey: cfg.MapsPostcodesKey,
+			}, log),
 		}
 		entraStatus := "disabled"
 		if entraVendor != nil {

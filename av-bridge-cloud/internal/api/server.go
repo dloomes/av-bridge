@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dloomes/av-bridge-cloud/internal/maps"
 	"github.com/dloomes/av-bridge-cloud/internal/portalapi"
 	"github.com/dloomes/av-bridge-cloud/internal/portalauth"
 	"github.com/dloomes/av-bridge-cloud/internal/pubapi"
@@ -28,6 +29,9 @@ type PortalRoutes struct {
 	WSHub         *wsfanout.Hub
 	EntraVendor   *portalapi.EntraVendorHandler
 	EntraCustomer *portalapi.EntraCustomerHandler
+	// Maps serves the self-hosted base map tiles and postcode lookup.
+	// Optional; nil leaves the /api/v1/maps routes unregistered.
+	Maps *maps.Handler
 }
 
 // BridgeCommandRoutes are the cloud-side endpoints the bridge polls for
@@ -298,6 +302,14 @@ func NewServer(addr string, ingest, adminCollectors http.Handler, portal *Portal
 		mux.Handle("GET /api/v1/regions", wrapPerm(portalauth.PermViewDashboard, portal.Portal.ListRegions))
 		mux.Handle("GET /api/v1/locations", wrapPerm(portalauth.PermViewDashboard, portal.Portal.ListLocations))
 		mux.Handle("GET /api/v1/buildings", wrapPerm(portalauth.PermViewDashboard, portal.Portal.ListBuildings))
+		// Self-hosted maps: the base map's vector tiles (MapLibre adds the
+		// bearer header via transformRequest) and GB postcode lookup for
+		// the location form. Same gate as the map they feed.
+		if portal.Maps != nil {
+			mux.Handle("GET /api/v1/maps/tiles.json", wrapPerm(portalauth.PermViewDashboard, portal.Maps.TileJSON))
+			mux.Handle("GET /api/v1/maps/tiles/{z}/{x}/{file}", wrapPerm(portalauth.PermViewDashboard, portal.Maps.Tile))
+			mux.Handle("GET /api/v1/maps/postcode", wrapPerm(portalauth.PermViewDashboard, portal.Maps.Postcode))
+		}
 		mux.Handle("GET /api/v1/rooms", wrapPerm(portalauth.PermViewDashboard, portal.Portal.ListRooms))
 		mux.Handle("GET /api/v1/adapters", wrapPerm(portalauth.PermViewDashboard, portal.Portal.ListAdapters))
 		mux.Handle("GET /api/v1/commands/{id}", wrapPerm(portalauth.PermViewDashboard, portal.Portal.GetCommand))

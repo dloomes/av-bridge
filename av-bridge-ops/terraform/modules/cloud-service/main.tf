@@ -5,7 +5,7 @@
 #   * Task definition wiring the container to Secrets Manager for sensitive
 #     env, plaintext env for the rest
 #   * IAM: execution role (ECR pull, secret fetch, log push) + task role
-#     (empty — the app itself makes no AWS API calls today)
+#     (the app's own AWS calls; callers attach policies, e.g. maps-bucket)
 #   * Target group + listener rule on the shared ALB, health-checked at
 #     /healthz
 #   * CloudWatch log group
@@ -151,9 +151,9 @@ resource "aws_iam_role_policy_attachment" "execution_secrets" {
   policy_arn = aws_iam_policy.execution_secrets.arn
 }
 
-# Task role — assumed by the CONTAINER at runtime. Empty for now: the Go
-# binary makes no AWS API calls. When we add S3 backups, KMS, etc, attach
-# policies here.
+# Task role — assumed by the CONTAINER at runtime. Callers attach what the
+# Go binary needs (output task_role_name), e.g. read access to the maps
+# bucket via modules/maps-bucket.
 resource "aws_iam_role" "task" {
   name               = "${local.svc}-ecs-task"
   assume_role_policy = data.aws_iam_policy_document.task_assume.json

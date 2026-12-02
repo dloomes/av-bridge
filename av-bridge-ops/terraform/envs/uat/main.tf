@@ -8,6 +8,9 @@ locals {
   # Change here and both usages update in step.
   vendor_admin_email = "dloomes@involve.vc"
   vendor_admin_name  = "Daniel Loomes"
+
+  # Self-hosted map assets (tiles + postcode index), read by the cloud.
+  maps_bucket = "${var.name_prefix}-maps"
 }
 
 module "network" {
@@ -140,6 +143,7 @@ module "cloud_service" {
   container_insights = true
   extra_environment = [
     { name = "BRANDED_DOMAIN", value = var.dns_zone_name },
+    { name = "MAPS_BUCKET", value = local.maps_bucket },
   ]
 
   cpu           = 512
@@ -189,6 +193,16 @@ module "cloud_service" {
   entra_portal_base_url          = "https://app.${var.dns_zone_name}"
   cloud_base_url                 = "https://api.${var.dns_zone_name}"
   access_domain                  = "access.${var.dns_zone_name}"
+}
+
+# Self-hosted UK map tiles and postcode lookup (replaces Mapbox): a private
+# bucket the cloud task role can read. Fill it with
+# av-bridge-ops/scripts/maps-build-assets.sh.
+module "maps" {
+  source = "../../modules/maps-bucket"
+
+  bucket_name       = local.maps_bucket
+  reader_role_names = [module.cloud_service.task_role_name]
 }
 
 # Remote access: each session opens a device's web interface on its own
@@ -287,12 +301,6 @@ module "portal" {
     # show "UAT" / "PROD". Must be NEXT_PUBLIC_-prefixed to be inlined
     # for the client component that reads it.
     NEXT_PUBLIC_AV_BRIDGE_ENV = "uat"
-
-    # Mapbox access token for the overview / map view. Public token, URL-
-    # restricted in the Mapbox dashboard so leaking the bundle can't run up
-    # a bill. Unset in terraform.tfvars leaves the map view rendering an
-    # "add a token" hint rather than blowing up the build.
-    NEXT_PUBLIC_MAPBOX_TOKEN = var.mapbox_public_token
 
     # Domain per-customer branded sign-in addresses live under.
     NEXT_PUBLIC_AV_BRIDGE_BRANDED_DOMAIN = var.dns_zone_name

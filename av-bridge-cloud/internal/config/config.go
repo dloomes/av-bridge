@@ -233,6 +233,15 @@ type Config struct {
 	// TelemetryRetentionDays is how long raw telemetry is kept; reports
 	// read daily summaries kept for 400 days (internal/telemetry).
 	TelemetryRetentionDays int
+
+	// Self-hosted maps (internal/maps): the private S3 bucket holding the
+	// UK tile archive and the postcode index. MapsBucket empty = map tiles
+	// and postcode lookup off. MapsLocalDir reads the same files from a
+	// local directory instead (development only; MapsBucket wins).
+	MapsBucket       string
+	MapsTilesKey     string
+	MapsPostcodesKey string
+	MapsLocalDir     string
 }
 
 func FromEnv() (Config, error) {
@@ -386,6 +395,11 @@ func FromEnv() (Config, error) {
 		CloudBaseURL: os.Getenv("CLOUD_BASE_URL"),
 
 		AccessDomain: os.Getenv("ACCESS_DOMAIN"),
+
+		MapsBucket:       os.Getenv("MAPS_BUCKET"),
+		MapsTilesKey:     getenv("MAPS_TILES_KEY", "uk.pmtiles"),
+		MapsPostcodesKey: getenv("MAPS_POSTCODES_KEY", "postcodes-gb.bin"),
+		MapsLocalDir:     os.Getenv("MAPS_LOCAL_DIR"),
 
 		TelemetryRetentionDays: telemetryRetention,
 	}

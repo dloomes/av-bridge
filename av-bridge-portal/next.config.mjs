@@ -2,14 +2,20 @@
 const AV_BRIDGE = process.env.AV_BRIDGE_UPSTREAM ?? "http://localhost:8080";
 
 // Security headers on every response, proxied /api, /public and /pub
-// included. The CSP only covers framing, plugins and <base>; a script-src /
-// connect-src policy needs testing against Mapbox and the device-events
+// included. The CSP covers framing, plugins, <base> and workers; a
+// script-src / connect-src policy needs testing against the device-events
 // WebSocket before it can be enforced. Nothing embeds the portal, so
 // framing is refused outright (clickjacking).
+//
+// Maps are self-hosted: tiles and postcode lookups are same-origin
+// /api/v1/maps calls (proxied below), glyphs and sprites are /maps static
+// files, so a future connect-src needs only 'self' for them. MapLibre runs
+// its tile parser in a Web Worker created from a blob: URL, hence
+// worker-src 'self' blob:.
 const securityHeaders = [
   { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" },
   { key: "X-Frame-Options", value: "DENY" },
-  { key: "Content-Security-Policy", value: "frame-ancestors 'none'; base-uri 'self'; object-src 'none'" },
+  { key: "Content-Security-Policy", value: "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; worker-src 'self' blob:" },
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
 ];
