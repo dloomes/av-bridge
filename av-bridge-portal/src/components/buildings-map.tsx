@@ -59,7 +59,12 @@ const SOURCE = "protomaps";
 // NEXT_PUBLIC_AV_BRIDGE_HTTP points elsewhere). MapLibre needs absolute
 // URLs for tiles, glyphs and sprites.
 function absoluteUrl(path: string, base = API_BASE): string {
-  return new URL(base + path, window.location.origin).toString();
+  // Plain string joining, not new URL(): URL() percent-encodes the
+  // "{z}/{x}/{y}" tile template to "%7Bz%7D/…", so MapLibre never fills it
+  // in and every tile request 400s (the blank UAT map).
+  const joined = base + path;
+  if (/^https?:\/\//i.test(joined)) return joined;
+  return window.location.origin + (joined.startsWith("/") ? "" : "/") + joined;
 }
 
 function buildStyle(tj: MapTileJSON, dark: boolean): StyleSpecification {
