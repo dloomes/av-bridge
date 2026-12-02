@@ -61,7 +61,7 @@ func run(in, out string) error {
 		if strings.Contains(strings.ToLower(filepath.Base(path)), "header") {
 			return nil
 		}
-		f, err := os.Open(path) // #nosec G304 -- operator-supplied input directory
+		f, err := os.Open(path) // #nosec G304 G122 -- offline build tool reading the operator's own input directory; no untrusted party can swap files mid-walk
 		if err != nil {
 			return err
 		}
