@@ -106,6 +106,12 @@ export function setDisplayToken(token: string | null) {
   displayToken = token;
 }
 
+// handleUnauthorized lets callers outside request() (MapLibre tile loads)
+// report a 401 the same way.
+export function handleUnauthorized(path: string) {
+  handle401IfSessionDeath(path);
+}
+
 function handle401IfSessionDeath(path: string) {
   if (displayToken) return; // the display page shows "link revoked" itself
   if (path.startsWith("/api/v1/auth/login")) return;

@@ -38,12 +38,15 @@ const (
 // code of 2-4 characters then an inward code of a digit and two letters.
 var postcodeRe = regexp.MustCompile(`^[A-Z]{1,2}[0-9][0-9A-Z]?[0-9][A-Z]{2}$`)
 
+// outwardRe matches an outward code on its own ("SW1A", "M1").
+var outwardRe = regexp.MustCompile(`^[A-Z]{1,2}[0-9][0-9A-Z]?$`)
+
 // ErrInvalidPostcode is returned for input that can't be a UK postcode.
 var ErrInvalidPostcode = errors.New("not a valid UK postcode")
 
-// NormalisePostcode upper-cases q and strips all whitespace, returning the
-// compact form ("SW1A1AA"). It fails when the result isn't postcode-shaped.
-func NormalisePostcode(q string) (string, error) {
+// compactPostcode upper-cases q and strips all whitespace (including
+// no-break spaces).
+func compactPostcode(q string) string {
 	var b strings.Builder
 	for _, r := range strings.ToUpper(q) {
 		switch r {
@@ -52,7 +55,19 @@ func NormalisePostcode(q string) (string, error) {
 		}
 		b.WriteRune(r)
 	}
-	s := b.String()
+	return b.String()
+}
+
+// IsOutwardCode reports whether q is only the first half of a postcode
+// ("SW1A"), so the user can be asked for the whole thing.
+func IsOutwardCode(q string) bool {
+	return outwardRe.MatchString(compactPostcode(q))
+}
+
+// NormalisePostcode upper-cases q and strips all whitespace, returning the
+// compact form ("SW1A1AA"). It fails when the result isn't postcode-shaped.
+func NormalisePostcode(q string) (string, error) {
+	s := compactPostcode(q)
 	if !postcodeRe.MatchString(s) {
 		return "", ErrInvalidPostcode
 	}

@@ -32,6 +32,10 @@ type PortalRoutes struct {
 	// Maps serves the self-hosted base map tiles and postcode lookup.
 	// Optional; nil leaves the /api/v1/maps routes unregistered.
 	Maps *maps.Handler
+	// MapsResolver authenticates the /api/v1/maps routes. A map view makes
+	// dozens of tile requests, so main wires a short-TTL caching wrapper
+	// of Resolver here (portalauth.CachingResolver). Nil = Resolver.
+	MapsResolver portalauth.Resolver
 }
 
 // BridgeCommandRoutes are the cloud-side endpoints the bridge polls for
@@ -306,9 +310,16 @@ func NewServer(addr string, ingest, adminCollectors http.Handler, portal *Portal
 		// bearer header via transformRequest) and GB postcode lookup for
 		// the location form. Same gate as the map they feed.
 		if portal.Maps != nil {
-			mux.Handle("GET /api/v1/maps/tiles.json", wrapPerm(portalauth.PermViewDashboard, portal.Maps.TileJSON))
-			mux.Handle("GET /api/v1/maps/tiles/{z}/{x}/{file}", wrapPerm(portalauth.PermViewDashboard, portal.Maps.Tile))
-			mux.Handle("GET /api/v1/maps/postcode", wrapPerm(portalauth.PermViewDashboard, portal.Maps.Postcode))
+			mapsResolver := portal.MapsResolver
+			if mapsResolver == nil {
+				mapsResolver = portal.Resolver
+			}
+			wrapMaps := func(h http.HandlerFunc) http.Handler {
+				return portalauth.Middleware(mapsResolver, portalauth.RequirePermission(portalauth.PermViewDashboard)(h))
+			}
+			mux.Handle("GET /api/v1/maps/tiles.json", wrapMaps(portal.Maps.TileJSON))
+			mux.Handle("GET /api/v1/maps/tiles/{z}/{x}/{file}", wrapMaps(portal.Maps.Tile))
+			mux.Handle("GET /api/v1/maps/postcode", wrapMaps(portal.Maps.Postcode))
 		}
 		mux.Handle("GET /api/v1/rooms", wrapPerm(portalauth.PermViewDashboard, portal.Portal.ListRooms))
 		mux.Handle("GET /api/v1/adapters", wrapPerm(portalauth.PermViewDashboard, portal.Portal.ListAdapters))
@@ -782,7 +793,12 @@ func logging(log *slog.Logger, next http.Handler) http.Handler {
 		start := time.Now()
 		rw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(rw, r)
-		log.Info("request",
+		// Map tiles arrive dozens per pan; keep them out of the info log.
+		level := slog.LevelInfo
+		if strings.HasPrefix(r.URL.Path, "/api/v1/maps/tiles/") && rw.status < 500 {
+			level = slog.LevelDebug
+		}
+		log.Log(r.Context(), level, "request",
 			"method", r.Method,
 			"path", logPath(r.URL.Path),
 			"status", rw.status,

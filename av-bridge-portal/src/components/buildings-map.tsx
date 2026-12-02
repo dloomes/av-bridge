@@ -33,10 +33,24 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import { layers, namedFlavor } from "@protomaps/basemaps";
 import { AlertCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { API_BASE, api, authHeaders, type MapTileJSON } from "@/lib/api";
+import {
+  API_BASE,
+  ApiError,
+  api,
+  authHeaders,
+  handleUnauthorized,
+  type MapTileJSON,
+} from "@/lib/api";
 import type { BuildingRow, DeviceStatus } from "@/lib/types";
 
-export const MAP_ATTRIBUTION = "© OpenStreetMap contributors · Protomaps";
+// Map data credits: OpenStreetMap (ODbL) for the base map, Protomaps for
+// the tiles and style, and Ordnance Survey (OGL) for postcode positions
+// used to place buildings.
+export const MAP_ATTRIBUTION = [
+  '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a>',
+  '<a href="https://protomaps.com" target="_blank" rel="noopener noreferrer">Protomaps</a>',
+  "Contains OS data © Crown copyright and database right",
+];
 
 // Source name the Protomaps layers point at.
 const SOURCE = "protomaps";
@@ -140,7 +154,9 @@ export function BuildingsMap({ entries, className }: BuildingsMapProps) {
   // tiles at all. Any failure (404 = not set up, or unreachable) shows the
   // "map isn't set up" panel instead of a broken map.
   const [tiles, setTiles] = useState<
-    { state: "loading" } | { state: "ready"; tj: MapTileJSON } | { state: "unavailable" }
+    | { state: "loading" }
+    | { state: "ready"; tj: MapTileJSON }
+    | { state: "unavailable" | "forbidden" | "error" }
   >({ state: "loading" });
   useEffect(() => {
     const ctl = new AbortController();
@@ -149,7 +165,10 @@ export function BuildingsMap({ entries, className }: BuildingsMapProps) {
       .then((tj) => setTiles({ state: "ready", tj }))
       .catch((e: unknown) => {
         if ((e as Error)?.name === "AbortError") return;
-        setTiles({ state: "unavailable" });
+        const status = e instanceof ApiError ? e.status : 0;
+        setTiles({
+          state: status === 403 ? "forbidden" : status === 404 ? "unavailable" : "error",
+        });
       });
     return () => ctl.abort();
   }, []);
@@ -235,7 +254,19 @@ export function BuildingsMap({ entries, className }: BuildingsMapProps) {
     );
   }
 
-  if (tiles.state === "unavailable" || !mapStyle) {
+  if (tiles.state !== "ready" || !mapStyle) {
+    const message =
+      tiles.state === "forbidden"
+        ? {
+            title: "You don't have permission to view the map",
+            body: "Ask an administrator for access to the dashboard views.",
+          }
+        : tiles.state === "error"
+          ? {
+              title: "The map is unavailable right now",
+              body: "The map tiles couldn't be loaded from the server. Try again in a few minutes.",
+            }
+          : null;
     return (
       <div
         className={cn(
@@ -249,12 +280,21 @@ export function BuildingsMap({ entries, className }: BuildingsMapProps) {
       >
         <div className="max-w-md space-y-2">
           <AlertCircle className="mx-auto h-8 w-8 text-muted-foreground" />
-          <div className="text-sm font-medium">The map isn&apos;t set up on this portal</div>
-          <p className="text-xs text-muted-foreground">
-            The map tiles aren&apos;t available from the server. Ops need to
-            upload the UK map files and set <code>MAPS_BUCKET</code> on the
-            cloud service.
-          </p>
+          {message ? (
+            <>
+              <div className="text-sm font-medium">{message.title}</div>
+              <p className="text-xs text-muted-foreground">{message.body}</p>
+            </>
+          ) : (
+            <>
+              <div className="text-sm font-medium">The map isn&apos;t set up on this portal</div>
+              <p className="text-xs text-muted-foreground">
+                The map tiles aren&apos;t available from the server. Ops need to
+                upload the UK map files and set <code>MAPS_BUCKET</code> on the
+                cloud service.
+              </p>
+            </>
+          )}
         </div>
       </div>
     );
@@ -306,9 +346,17 @@ export function BuildingsMap({ entries, className }: BuildingsMapProps) {
         style={{ width: "100%", height: "100%" }}
         attributionControl={false}
         onLoad={() => setMapLoaded(true)}
-        // A failed tile (network blip, expired session) shouldn't take
-        // the page down; MapLibre retries on the next pan/zoom.
-        onError={(e) => console.warn("map:", e.error?.message ?? e)}
+        // A failed tile shouldn't take the page down (MapLibre retries on
+        // the next pan/zoom), but a 401 means the session has ended: hand
+        // it to the same sign-out path as every other API call.
+        onError={(e) => {
+          const status = (e.error as { status?: number } | undefined)?.status;
+          if (status === 401) {
+            handleUnauthorized("/api/v1/maps/tiles");
+            return;
+          }
+          console.warn("map:", e.error?.message ?? e);
+        }}
       >
         <AttributionControl customAttribution={MAP_ATTRIBUTION} compact={false} />
         <NavigationControl position="top-right" showCompass={false} />

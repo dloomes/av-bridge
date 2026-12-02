@@ -150,6 +150,9 @@ export function HierarchyForm({
         case "northern_ireland":
           setLookupError("Northern Ireland postcodes aren't included — enter coordinates manually.");
           break;
+        case "incomplete_postcode":
+          setLookupError("Enter the full postcode, for example SW1A 1AA.");
+          break;
         case "invalid_postcode":
           setLookupError("That isn't a valid UK postcode.");
           break;

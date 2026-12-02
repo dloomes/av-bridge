@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -161,6 +162,31 @@ func TestDisplayLinks(t *testing.T) {
 	if disp.ActorLabel() != "display: Service desk" {
 		t.Errorf("actor = %q", disp.ActorLabel())
 	}
+	// last_used_at is stamped on first use, then left alone for five
+	// minutes (no row write per request), then stamped again.
+	rowVersion := func() string {
+		return q(`SELECT xmin::text || '|' || coalesce(last_used_at::text, '') FROM dashboard_display_links WHERE id = $1`, created.Link.ID)
+	}
+	first := rowVersion()
+	if strings.HasSuffix(first, "|") {
+		t.Fatal("last_used_at not stamped on first use")
+	}
+	if _, ok := resolver.Resolve(created.Token); !ok {
+		t.Fatal("second resolve failed")
+	}
+	if again := rowVersion(); again != first {
+		t.Errorf("second resolve within 5 minutes wrote the row: %s -> %s", first, again)
+	}
+	if _, err := su.Exec(ctx, `UPDATE dashboard_display_links SET last_used_at = now() - interval '10 minutes' WHERE id = $1`, created.Link.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := resolver.Resolve(created.Token); !ok {
+		t.Fatal("resolve after 10 minutes failed")
+	}
+	if fresh := q(`SELECT (last_used_at > now() - interval '1 minute')::text FROM dashboard_display_links WHERE id = $1`, created.Link.ID); fresh != "true" {
+		t.Error("last_used_at not refreshed after 10 minutes")
+	}
+
 	if _, ok := resolver.Resolve("dsp_wrong"); ok {
 		t.Error("a wrong token resolved")
 	}

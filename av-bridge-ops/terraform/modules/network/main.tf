@@ -142,3 +142,26 @@ resource "aws_route_table_association" "private" {
   subnet_id      = aws_subnet.private[count.index].id
   route_table_id = var.single_nat_gateway ? aws_route_table.private[0].id : aws_route_table.private[count.index].id
 }
+
+# -----------------------------------------------------------------------------
+# S3 gateway endpoint
+# -----------------------------------------------------------------------------
+# Free: S3 traffic from the private subnets (map tiles and postcode data
+# for internal/maps, ECR image layers) stays on the AWS network instead of
+# going through the NAT gateway, which bills per GB. A gateway endpoint
+# adds a prefix-list route to each private route table; the AWS provider
+# leaves vpce routes out of aws_route_table's inline routes, so the route
+# tables above don't drift.
+
+data "aws_region" "current" {}
+
+resource "aws_vpc_endpoint" "s3" {
+  vpc_id            = aws_vpc.this.id
+  service_name      = "com.amazonaws.${data.aws_region.current.name}.s3"
+  vpc_endpoint_type = "Gateway"
+  route_table_ids   = aws_route_table.private[*].id
+
+  tags = {
+    Name = "${var.name_prefix}-s3"
+  }
+}

@@ -68,13 +68,25 @@ func (d *DisplayResolver) Resolve(token string) (Principal, bool) {
 		dashboards           []string
 		scopeRaw             []byte
 	)
+	// Look the link up, and stamp last_used_at only when it is unset or
+	// more than five minutes old: a wall screen calls the API constantly
+	// (map tiles especially) and needn't write a row each time. The touch
+	// CTE matching no row (stamped recently) is the normal case.
 	err := d.pool.QueryRow(ctx, `
-		UPDATE dashboard_display_links
-		   SET last_used_at = CASE WHEN last_used_at IS NULL OR last_used_at < now() - interval '5 minutes'
-		                           THEN now() ELSE last_used_at END
-		 WHERE token_hash = $1 AND revoked_at IS NULL
-		   AND `+db.CustomerActiveSQL("dashboard_display_links.customer_id")+`
-		RETURNING id::text, customer_id::text, name, dashboard_ids::text[], scope`,
+		WITH link AS (
+			SELECT id, customer_id, name, dashboard_ids, scope, last_used_at
+			  FROM dashboard_display_links
+			 WHERE token_hash = $1 AND revoked_at IS NULL
+			   AND `+db.CustomerActiveSQL("dashboard_display_links.customer_id")+`
+		), touch AS (
+			UPDATE dashboard_display_links d
+			   SET last_used_at = now()
+			  FROM link
+			 WHERE d.id = link.id
+			   AND (link.last_used_at IS NULL OR link.last_used_at < now() - interval '5 minutes')
+			RETURNING d.id
+		)
+		SELECT id::text, customer_id::text, name, dashboard_ids::text[], scope FROM link`,
 		HashToken(token)).Scan(&id, &customerID, &name, &dashboards, &scopeRaw)
 	if err != nil {
 		return Principal{}, false

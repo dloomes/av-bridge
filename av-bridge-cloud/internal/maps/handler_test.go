@@ -2,6 +2,8 @@ package maps
 
 import (
 	"bytes"
+	"compress/gzip"
+	"encoding/binary"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -11,49 +13,98 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/protomaps/go-pmtiles/pmtiles"
 )
 
-// writeTestArchive writes a minimal PMTiles v3 archive holding one tile,
-// 1/0/0 at zooms 0-2, whose bytes are tileBody.
+// serializeDir encodes a PMTiles v3 directory (optionally gzipped).
+func serializeDir(entries []pmEntry, gz bool) []byte {
+	var b bytes.Buffer
+	put := func(v uint64) {
+		var tmp [binary.MaxVarintLen64]byte
+		b.Write(tmp[:binary.PutUvarint(tmp[:], v)])
+	}
+	put(uint64(len(entries)))
+	var last uint64
+	for _, e := range entries {
+		put(e.TileID - last)
+		last = e.TileID
+	}
+	for _, e := range entries {
+		put(uint64(e.RunLength))
+	}
+	for _, e := range entries {
+		put(uint64(e.Length))
+	}
+	for i, e := range entries {
+		if i > 0 && e.Offset == entries[i-1].Offset+uint64(entries[i-1].Length) {
+			put(0)
+		} else {
+			put(e.Offset + 1)
+		}
+	}
+	if !gz {
+		return b.Bytes()
+	}
+	var z bytes.Buffer
+	w := gzip.NewWriter(&z)
+	_, _ = w.Write(b.Bytes())
+	_ = w.Close()
+	return z.Bytes()
+}
+
+// writeTestArchive writes a PMTiles v3 archive (zooms 0-2, gzip internal
+// compression) whose root directory points at one leaf directory holding
+// two tiles: 1/0/0 = tileBody and 2/1/1 = "second-tile". tileBody's
+// length changes the file, so rewriting it with another body gives a new
+// ETag.
 func writeTestArchive(t *testing.T, path string, tileBody []byte) {
 	t.Helper()
-	root := pmtiles.SerializeEntries([]pmtiles.EntryV3{
-		{TileID: pmtiles.ZxyToID(1, 0, 0), Offset: 0, Length: uint32(len(tileBody)), RunLength: 1},
-	}, pmtiles.NoCompression)
+	second := []byte("second-tile")
+	leaf := serializeDir([]pmEntry{
+		{TileID: zxyToID(1, 0, 0), Offset: 0, Length: uint32(len(tileBody)), RunLength: 1},
+		{TileID: zxyToID(2, 1, 1), Offset: uint64(len(tileBody)), Length: uint32(len(second)), RunLength: 1},
+	}, true)
+	root := serializeDir([]pmEntry{
+		{TileID: 0, Offset: 0, Length: uint32(len(leaf)), RunLength: 0},
+	}, true)
 	meta := []byte(`{"name":"test"}`)
-	h := pmtiles.HeaderV3{
-		SpecVersion:         3,
-		RootOffset:          pmtiles.HeaderV3LenBytes,
-		RootLength:          uint64(len(root)),
-		MetadataOffset:      pmtiles.HeaderV3LenBytes + uint64(len(root)),
-		MetadataLength:      uint64(len(meta)),
-		LeafDirectoryOffset: pmtiles.HeaderV3LenBytes + uint64(len(root)) + uint64(len(meta)),
-		TileDataOffset:      pmtiles.HeaderV3LenBytes + uint64(len(root)) + uint64(len(meta)),
-		TileDataLength:      uint64(len(tileBody)),
-		AddressedTilesCount: 1,
-		TileEntriesCount:    1,
-		TileContentsCount:   1,
-		Clustered:           true,
-		InternalCompression: pmtiles.NoCompression,
-		TileCompression:     pmtiles.NoCompression,
-		TileType:            pmtiles.Mvt,
-		MinZoom:             0,
-		MaxZoom:             2,
-		MinLonE7:            -86500000,
-		MinLatE7:            498000000,
-		MaxLonE7:            18000000,
-		MaxLatE7:            609000000,
-		CenterZoom:          1,
-		CenterLonE7:         -20000000,
-		CenterLatE7:         540000000,
-	}
+	rootOff := uint64(headerLen)
+	metaOff := rootOff + uint64(len(root))
+	leafOff := metaOff + uint64(len(meta))
+	dataOff := leafOff + uint64(len(leaf))
+
+	h := make([]byte, headerLen)
+	copy(h, "PMTiles")
+	h[7] = 3
+	le := binary.LittleEndian
+	le.PutUint64(h[8:], rootOff)
+	le.PutUint64(h[16:], uint64(len(root)))
+	le.PutUint64(h[24:], metaOff)
+	le.PutUint64(h[32:], uint64(len(meta)))
+	le.PutUint64(h[40:], leafOff)
+	le.PutUint64(h[48:], uint64(len(leaf)))
+	le.PutUint64(h[56:], dataOff)
+	le.PutUint64(h[64:], uint64(len(tileBody)+len(second)))
+	h[96] = 1 // clustered
+	h[97] = compGzip
+	h[98] = compNone
+	h[99] = tileTypeMVT
+	h[100], h[101] = 0, 2
+	putI32 := func(o int, v int32) { le.PutUint32(h[o:], uint32(v)) }
+	putI32(102, -86500000)
+	putI32(106, 498000000)
+	putI32(110, 18000000)
+	putI32(114, 609000000)
+	h[118] = 1
+	putI32(119, -20000000)
+	putI32(123, 540000000)
+
 	var b bytes.Buffer
-	b.Write(pmtiles.SerializeHeader(h))
+	b.Write(h)
 	b.Write(root)
 	b.Write(meta)
+	b.Write(leaf)
 	b.Write(tileBody)
+	b.Write(second)
 	if err := os.WriteFile(path, b.Bytes(), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -132,6 +183,12 @@ func TestTilesFromLocalArchive(t *testing.T) {
 		t.Errorf("stale version: %d %q", rec.Code, rec.Header().Get("Cache-Control"))
 	}
 
+	// A tile reached through the leaf directory.
+	rec = get(t, mux, "/api/v1/maps/tiles/2/1/1.mvt")
+	if rec.Code != http.StatusOK || rec.Body.String() != "second-tile" {
+		t.Errorf("leaf tile: %d %q", rec.Code, rec.Body)
+	}
+
 	// A tile the archive doesn't hold: empty.
 	if rec = get(t, mux, "/api/v1/maps/tiles/1/1/1.mvt"); rec.Code != http.StatusNoContent {
 		t.Errorf("missing tile: %d", rec.Code)
@@ -208,6 +265,8 @@ func TestPostcodeEndpoint(t *testing.T) {
 		"/api/v1/maps/postcode?q=SW1A1AB": {404, "not_found"},
 		"/api/v1/maps/postcode?q=BT1+1AA": {404, "northern_ireland"},
 		"/api/v1/maps/postcode?q=hello":   {400, "invalid_postcode"},
+		"/api/v1/maps/postcode?q=SW1A":    {400, "incomplete_postcode"},
+		"/api/v1/maps/postcode?q=m1":      {400, "incomplete_postcode"},
 		"/api/v1/maps/postcode":           {400, "invalid_postcode"},
 	}
 	for u, want := range cases {

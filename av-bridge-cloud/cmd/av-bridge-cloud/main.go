@@ -325,6 +325,9 @@ func main() {
 			WSHub:         hub,
 			EntraVendor:   entraVendor,
 			EntraCustomer: entraCustomer,
+			// Tiles come dozens per pan: cache resolved principals for 60s
+			// on the maps routes only (sign-out/revocation lag <= 60s there).
+			MapsResolver: portalauth.NewCachingResolver(resolver, 60*time.Second, 10_000),
 			Maps: maps.New(maps.Config{
 				Bucket:       cfg.MapsBucket,
 				LocalDir:     cfg.MapsLocalDir,
