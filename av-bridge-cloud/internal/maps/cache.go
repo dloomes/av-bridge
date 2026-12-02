@@ -3,6 +3,7 @@ package maps
 import (
 	"container/list"
 	"context"
+	"fmt"
 	"sync"
 	"time"
 
@@ -88,7 +89,7 @@ func (r *refresher[T]) doLoad() (any, error) {
 	r.tried = time.Now()
 	r.mu.Unlock()
 
-	v, err := r.load(ctx, prev)
+	v, err := r.safeLoad(ctx, prev)
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -98,6 +99,18 @@ func (r *refresher[T]) doLoad() (any, error) {
 	}
 	r.val, r.have, r.at, r.lastErr = v, true, time.Now(), nil
 	return v, nil
+}
+
+// safeLoad runs load, turning a panic (a corrupt file tripping a parser)
+// into an error so a background reload can't take the process down.
+func (r *refresher[T]) safeLoad(ctx context.Context, prev T) (v T, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			var zero T
+			v, err = zero, fmt.Errorf("maps: load panicked: %v", p)
+		}
+	}()
+	return r.load(ctx, prev)
 }
 
 // lru is a size-bounded least-recently-used cache. Cost is caller-defined

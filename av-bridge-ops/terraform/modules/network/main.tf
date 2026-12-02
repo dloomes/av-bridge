@@ -153,11 +153,18 @@ resource "aws_route_table_association" "private" {
 # leaves vpce routes out of aws_route_table's inline routes, so the route
 # tables above don't drift.
 
-data "aws_region" "current" {}
+# The service name comes from the endpoint-service lookup rather than
+# "com.amazonaws.${region}.s3": aws_region's name/id are deprecated in AWS
+# provider 6.x and its replacement (region) doesn't exist in 5.x, while this
+# data source works unchanged on both.
+data "aws_vpc_endpoint_service" "s3" {
+  service      = "s3"
+  service_type = "Gateway"
+}
 
 resource "aws_vpc_endpoint" "s3" {
   vpc_id            = aws_vpc.this.id
-  service_name      = "com.amazonaws.${data.aws_region.current.name}.s3"
+  service_name      = data.aws_vpc_endpoint_service.s3.service_name
   vpc_endpoint_type = "Gateway"
   route_table_ids   = aws_route_table.private[*].id
 
