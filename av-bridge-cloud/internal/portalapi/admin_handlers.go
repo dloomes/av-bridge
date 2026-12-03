@@ -1170,6 +1170,7 @@ var allowedTypes = map[string]bool{
 	"display": true, "conferencing": true, "audio": true,
 	"camera": true, "control": true, "avoip": true, "power": true,
 	"projector": true, "teams_room": true, "zoom_room": true,
+	"touch_panel": true,
 }
 
 // Subscription mirrors the bridge's SubscriptionSpec (and bridgecfg's
@@ -1443,6 +1444,8 @@ func deviceTypeToAssetCategory(deviceType string) string {
 		return "conferencing"
 	case "projector":
 		return "projector"
+	case "touch_panel":
+		return "touch_panel"
 	default:
 		return "other"
 	}

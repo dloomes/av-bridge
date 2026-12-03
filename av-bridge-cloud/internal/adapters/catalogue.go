@@ -396,6 +396,41 @@ var catalogue = []Info{
 	},
 
 	{
+		ID:          "poly_tc",
+		Name:        "Poly TC8 / TC10 touch panel",
+		Vendor:      "HP / Poly",
+		Kind:        KindVendor,
+		Description: "Poly TC8 and TC10 touch panels, as room-booking panels or in-room controllers, over the panel's REST API on HTTPS port 443. Read-only monitoring: model, software and hardware version, system state, reboot needed, panel mode and persona, Teams shared account, automatic updates, Poly Lens registration, network link, 802.1X and provisioning; pairing details when the panel is an in-room controller. Booking and sign-in health (signed in, calendar) aren't available from the panel itself: they come from Teams or Poly Lens, not this adapter.",
+		DeviceTypes: []string{"touch_panel"},
+		Power:       PowerCapability{On: false, Off: false},
+		Metrics: []string{
+			"make", "model", "serial_number", "firmware_version", "software_version", "hardware_version", "mac_address",
+			"system_state", "reboot_needed", "uptime_s",
+			"panel_mode", "room_role", "persona", "teams_shared_account", "auto_update", "provisioning_enabled",
+			"pairing_state", "paired_device_model", "paired_connected",
+			"lens_registration", "network_link", "dot1x_status", "provisioning",
+			"response_ms",
+		},
+		ConfigSchema: []ConfigField{
+			{Name: "address", Required: true, Description: "Panel IP or hostname. HTTPS on port 443 is assumed; append :port to override.", Example: "192.168.20.70"},
+			{Name: "username", Required: false, Description: "The panel's admin user. Defaults to admin.", Example: "admin"},
+			{Name: "password", Required: true, Description: "The panel's admin password. Until it's changed, the factory default is the last 6 characters of the panel's serial number, in uppercase. A rejected password shows the panel offline and pauses sign-in attempts for 30 minutes (or until the device is saved again), so the admin account isn't locked out."},
+			{Name: "tags.tls_skip_verify", Required: false, Description: "Set to \"true\" to accept the panel's self-signed certificate, which it uses unless you've installed your own.", Example: "true"},
+			{Name: "tags.touch_panel_path", Required: false, Description: "Page the Touch Panel button opens on the panel's web interface. Defaults to / (the settings page).", Example: "/"},
+		},
+		ExampleConfig: `- id: boardroom-booking-panel
+  name: Boardroom booking panel
+  type: touch_panel
+  protocol: poly_tc
+  address: 192.168.20.70
+  username: admin
+  password: ${POLY_TC_PASSWORD}
+  tags:
+    tls_skip_verify: "true"`,
+		DocsURL: "https://docs.poly.com/",
+	},
+
+	{
 		ID:          "cisco_roomos",
 		Name:        "Cisco RoomOS",
 		Vendor:      "Cisco",

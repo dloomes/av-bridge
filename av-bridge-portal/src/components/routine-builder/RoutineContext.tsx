@@ -22,6 +22,7 @@ export const DEVICE_TYPE_OPTIONS: Array<{ value: string; label: string }> = [
   { value: "control", label: "Control panel" },
   { value: "avoip", label: "AV-over-IP" },
   { value: "power", label: "Power / PDU" },
+  { value: "touch_panel", label: "Touch panel" },
 ];
 
 interface RoutineContextValue {

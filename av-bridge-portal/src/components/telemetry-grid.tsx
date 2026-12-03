@@ -22,10 +22,12 @@ const HIDDEN_KEYS = new Set(["discovered_servers", "discovered_server_count", "p
 const IDENTITY = [
   "hostname",
   "part_number",
+  "make",
   "model",
   "serial_number",
   "software_version",
   "firmware_version",
+  "hardware_version",
   "ip_address",
   "mac_address",
 ];

@@ -204,6 +204,8 @@ function deviceTypeToAssetCategory(deviceType?: string): string {
       return "conferencing";
     case "projector":
       return "projector";
+    case "touch_panel":
+      return "touch_panel";
     default:
       return "";
   }

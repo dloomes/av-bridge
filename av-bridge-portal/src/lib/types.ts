@@ -9,13 +9,14 @@ export type DeviceType =
   | "control"
   | "power"
   | "avoip"
+  | "touch_panel"
   | "teams_room"
   | "zoom_room";
 
 // Every device category, in the order pickers list them, with its label.
 // Mirrors allowedTypes in the cloud (portalapi/admin_handlers.go) and the
 // bridge's config validation.
-export const DEVICE_TYPES: DeviceType[] = ["display", "projector", "conferencing", "audio", "camera", "control", "avoip", "power", "teams_room", "zoom_room"];
+export const DEVICE_TYPES: DeviceType[] = ["display", "projector", "conferencing", "audio", "camera", "control", "avoip", "power", "touch_panel", "teams_room", "zoom_room"];
 
 // Room systems (Teams Rooms, Zoom Rooms): they get the room cards and pills
 // rather than the Collector telemetry grid and commands.
@@ -40,6 +41,7 @@ export const DEVICE_TYPE_LABELS: Record<DeviceType, string> = {
   camera: "Camera",
   control: "Control",
   avoip: "AV-over-IP",
+  touch_panel: "Touch panel",
   power: "Power",
   teams_room: "Microsoft Teams Room",
   zoom_room: "Zoom Room",

@@ -73,6 +73,10 @@ func newAdapter(cfg config.DeviceConfig, deps Deps) (device.Device, error) {
 	case "poly_videoos":
 		// Poly VideoOS — G7500, Studio X70/X52/X50/X30; REST with session/XSRF lifecycle
 		return NewPolyVideoOSAdapter(cfg, deps.Lens), nil
+	case "poly_tc":
+		// Poly TC8 / TC10 touch panels — read-only monitoring over the
+		// panel's REST API (same session login as VideoOS)
+		return NewPolyTCAdapter(cfg), nil
 	case "philips_sicp":
 		// Philips professional displays (PPDS signage and meeting-room ranges) —
 		// SICP binary protocol on TCP 5000, Wake-on-LAN for power-on
@@ -125,6 +129,6 @@ func newAdapter(cfg config.DeviceConfig, deps Deps) (device.Device, error) {
 		return NewFakeAdapter(cfg), nil
 
 	default:
-		return nil, fmt.Errorf("unsupported protocol: %q (supported: rest, websocket, telnet, serial, visca_over_ip, tesira, sony_bravia, philips_sicp, nec_projector, poly_videoos, cisco_roomos, cisco_tc, aurora_rxt, aurora_vpx, aurora_dido, crestron, aten_pdu, netgear_m4250, mtr_windows, ping, fake)", cfg.Protocol)
+		return nil, fmt.Errorf("unsupported protocol: %q (supported: rest, websocket, telnet, serial, visca_over_ip, tesira, sony_bravia, philips_sicp, nec_projector, poly_videoos, poly_tc, cisco_roomos, cisco_tc, aurora_rxt, aurora_vpx, aurora_dido, crestron, aten_pdu, netgear_m4250, mtr_windows, ping, fake)", cfg.Protocol)
 	}
 }

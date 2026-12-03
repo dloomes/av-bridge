@@ -21,8 +21,11 @@ type PanelDevice = {
 // and the device's Collector, so it works from anywhere); without it, it
 // falls back to a direct link to the panel on the LAN.
 //
-// Shown for Aurora RXT panels and for any device with a touch_panel_path
-// tag; the path is that tag, else "/user".
+// Shown for Aurora RXT panels, Poly TC8/TC10 panels and any device with a
+// touch_panel_path tag; the path is that tag, else the panel's default:
+// "/user" on an RXT, "/" (the settings page) on a Poly TC.
+const DEFAULT_PANEL_PATH: Record<string, string> = { aurora_rxt: "/user", poly_tc: "/" };
+
 export function TouchPanelButton({
   device,
   className,
@@ -37,8 +40,9 @@ export function TouchPanelButton({
   const [busy, setBusy] = useState(false);
 
   const tagPath = device.tags?.touch_panel_path;
-  if (device.protocol !== "aurora_rxt" && !tagPath) return null;
-  const path = tagPath || "/user";
+  const defaultPath = DEFAULT_PANEL_PATH[device.protocol];
+  if (!defaultPath && !tagPath) return null;
+  const path = tagPath || defaultPath || "/user";
 
   if (hasPermission(session.user, "device.remote_access")) {
     const open = async () => {

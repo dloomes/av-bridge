@@ -28,7 +28,28 @@ export function formatRelative(iso: string | undefined | null): string {
   return `${Math.floor(diff / 86_400_000)}d ago`;
 }
 
+// Readings whose key doesn't make a good label on its own.
+const METRIC_LABELS: Record<string, string> = {
+  reboot_needed: "Reboot needed",
+  system_state: "System state",
+  panel_mode: "Panel app",
+  room_role: "Room role",
+  persona: "Persona",
+  teams_shared_account: "Teams shared account",
+  auto_update: "Automatic updates",
+  provisioning_enabled: "Provisioning enabled",
+  pairing_state: "Pairing",
+  paired_device_model: "Paired with",
+  paired_connected: "Paired device connected",
+  lens_registration: "Poly Lens registration",
+  network_link: "Network link",
+  dot1x_status: "802.1X",
+  provisioning: "Provisioning status",
+};
+
 export function prettyMetricKey(key: string): string {
+  const label = METRIC_LABELS[key];
+  if (label) return label;
   return key
     .replace(/_/g, " ")
     .replace(/\b\w/g, (c) => c.toUpperCase());
