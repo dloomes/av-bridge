@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/dloomes/av-bridge/internal/config"
 	"github.com/dloomes/av-bridge/internal/device"
@@ -23,26 +22,25 @@ const polyTCSystemJSON = `{"systemName":"Room-Panel","serialNumber":"FAKE00ABC12
 const polyTCStatusJSON = `[{"langtag":"x","name":"system.status.provisioning","stateList":["up"]}]`
 
 var polyTCStandaloneConfig = map[string]any{
-	"system.info.humanreadablemodel":              "Poly TC10",
-	"system.info.humanreadableversion":            "7.1.0-7003006",
-	"system.info.hardwareversion":                 "2",
-	"system.ecomode.activeapp":                    "Teams",
-	"system.modularroom.mode":                     "Secondary",
-	"system.modularroom.secondary.pairing.state":  "UnPaired",
-	"system.modularroom.secondary.pairing.device": "",
-	"room.pairing.hostmodel":                      nil,
-	"room.pairing.pairstate":                      nil,
-	"room.pairing.connectstate":                   nil,
-	"room.device.connected":                       nil,
-	"management.persona.defaultpersona":           "Teams",
-	"ecosystem.app.teams.sharedaccount":           "True",
-	"softupdate.automaticsoftupdate.enabled":      "False",
-	"management.provisioning.enabled":             "true",
-	"system.poly_lens.registration.state":         "CONNECTED",
-	"system.network.wired.ethernet.portspeed":     "1000Mbps",
-	"system.network.wired.ethernet.duplexmode":    "full",
-	"system.network.wired.dot1x.status":           "Disabled",
-	"system.network.wired.ethernet.macaddress":    "00:00:5e:00:53:01",
+	"system.info.humanreadablemodel":             "Poly TC10",
+	"system.info.humanreadableversion":           "7.1.0-7003006",
+	"system.info.hardwareversion":                "2",
+	"system.ecomode.activeapp":                   "Teams",
+	"system.modularroom.mode":                    "Secondary",
+	"system.modularroom.secondary.pairing.state": "UnPaired",
+	"room.pairing.hostmodel":                     nil,
+	"room.pairing.pairstate":                     nil,
+	"room.pairing.connectstate":                  nil,
+	"room.device.connected":                      nil,
+	"management.persona.defaultpersona":          "Teams",
+	"ecosystem.app.teams.sharedaccount":          "True",
+	"softupdate.automaticsoftupdate.enabled":     "False",
+	"management.provisioning.enabled":            "true",
+	"system.poly_lens.registration.state":        "CONNECTED",
+	"system.network.wired.ethernet.portspeed":    "1000Mbps",
+	"system.network.wired.ethernet.duplexmode":   "full",
+	"system.network.wired.dot1x.status":          "Disabled",
+	"system.network.wired.ethernet.macaddress":   "00:00:5e:00:53:01",
 }
 
 type fakeTCPanel struct {
@@ -52,7 +50,8 @@ type fakeTCPanel struct {
 	sessions map[string]bool
 	logins   int
 	configs  int
-	writes   []string // any request that isn't one of the reads we expect
+	writes   []string        // any request that isn't one of the reads we expect
+	deny     map[string]bool // paths that always answer 403, even signed in
 	next     int
 }
 
@@ -87,7 +86,7 @@ func (f *fakeTCPanel) handler(t *testing.T) http.Handler {
 			return
 		}
 		c, err := r.Cookie("session")
-		if err != nil || !f.sessions[c.Value] {
+		if err != nil || !f.sessions[c.Value] || f.deny[r.URL.Path] {
 			w.WriteHeader(http.StatusForbidden)
 			_, _ = w.Write([]byte(`{"success":false,"reason":"SessionNotFound"}`))
 			return
@@ -127,12 +126,16 @@ func newTestPolyTC(t *testing.T, f *fakeTCPanel, password string) (*PolyTCAdapte
 	t.Helper()
 	srv := httptest.NewTLSServer(f.handler(t)) // self-signed, like the panel
 	t.Cleanup(srv.Close)
-	a := NewPolyTCAdapter(config.DeviceConfig{
+	return newTestPolyTCAt(t, srv.URL, password), srv
+}
+
+func newTestPolyTCAt(t *testing.T, url, password string) *PolyTCAdapter {
+	t.Helper()
+	return NewPolyTCAdapter(config.DeviceConfig{
 		ID: "tc10", Type: "touch_panel", Protocol: "poly_tc",
-		Address: srv.URL, Username: "admin", Password: password,
+		Address: url, Username: "admin", Password: password,
 		Tags: map[string]string{"tls_skip_verify": "true"},
 	})
-	return a, srv
 }
 
 func TestPolyTC_ConnectAndPoll(t *testing.T) {
@@ -198,56 +201,128 @@ func TestPolyTC_PairedController(t *testing.T) {
 	vars["room.pairing.hostmodel"] = "Poly Studio X50"
 	vars["room.device.connected"] = "true"
 	vars["system.modularroom.secondary.pairing.state"] = "Paired"
-	m := polyTCReadings(polyTCSystem{}, nil, vars)
+	m := polyTCReadings(polyTCSystem{}, nil, vars, "")
 	if m["pairing_state"] != "Paired" || m["paired_device_model"] != "Poly Studio X50" || m["paired_connected"] != true {
 		t.Errorf("pairing readings: %v %v %v", m["pairing_state"], m["paired_device_model"], m["paired_connected"])
 	}
 
-	// The pairing "device" is used only when it reads as a model, never an address.
+	// The paired model comes only from room.pairing.hostmodel.
 	vars["room.pairing.hostmodel"] = nil
-	vars["system.modularroom.secondary.pairing.device"] = "192.0.2.7"
-	if m := polyTCReadings(polyTCSystem{}, nil, vars); m["paired_device_model"] != nil {
-		t.Errorf("address used as paired model: %v", m["paired_device_model"])
-	}
-	vars["system.modularroom.secondary.pairing.device"] = "Studio X52"
-	if m := polyTCReadings(polyTCSystem{}, nil, vars); m["paired_device_model"] != "Studio X52" {
-		t.Errorf("paired model = %v", m["paired_device_model"])
+	if m := polyTCReadings(polyTCSystem{}, nil, vars, ""); m["paired_device_model"] != nil {
+		t.Errorf("paired model without hostmodel: %v", m["paired_device_model"])
 	}
 
 	up := 3600.5
-	if m := polyTCReadings(polyTCSystem{Uptime: &up}, nil, nil); m["uptime_s"] != int64(3600) {
+	if m := polyTCReadings(polyTCSystem{Uptime: &up}, nil, nil, ""); m["uptime_s"] != int64(3600) {
 		t.Errorf("uptime_s = %v", m["uptime_s"])
 	}
 }
 
-func TestPolyTC_WrongPasswordHoldsOff(t *testing.T) {
+func TestPolyTC_ControllerDetection(t *testing.T) {
+	standalone := func() map[string]any {
+		vars := map[string]any{}
+		for k, v := range polyTCStandaloneConfig {
+			vars[k] = v
+		}
+		return vars
+	}
+	paired := func(m map[string]any) bool { _, ok := m["pairing_state"]; return ok }
+
+	// false / "false" values don't make a panel a controller.
+	vars := standalone()
+	vars["room.device.connected"] = false
+	vars["room.pairing.pairstate"] = "false"
+	if paired(polyTCReadings(polyTCSystem{}, nil, vars, "")) {
+		t.Error("false values counted as a controller")
+	}
+	// A pairing state other than UnPaired does.
+	vars = standalone()
+	vars["system.modularroom.secondary.pairing.state"] = "Paired"
+	if !paired(polyTCReadings(polyTCSystem{}, nil, vars, "")) {
+		t.Error("pairing state Paired not counted as a controller")
+	}
+	// A room role other than Secondary does.
+	vars = standalone()
+	vars["system.modularroom.mode"] = "Primary"
+	if !paired(polyTCReadings(polyTCSystem{}, nil, vars, "")) {
+		t.Error("room role Primary not counted as a controller")
+	}
+	// The panel_role tag overrides either way.
+	if !paired(polyTCReadings(polyTCSystem{}, nil, standalone(), "controller")) {
+		t.Error("panel_role=controller ignored")
+	}
+	vars = standalone()
+	vars["system.modularroom.secondary.pairing.state"] = "Paired"
+	if paired(polyTCReadings(polyTCSystem{}, nil, vars, "Booking")) {
+		t.Error("panel_role=booking ignored")
+	}
+}
+
+func TestPolyTC_WrongPasswordStopsSignIn(t *testing.T) {
 	f := newFakeTCPanel()
 	a, _ := newTestPolyTC(t, f, "wrong")
-	now := time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)
-	a.now = func() time.Time { return now }
+	const want = "Poly sign-in rejected — check the panel's admin password (sign-in paused until the device's settings are changed)"
 
 	err := a.Connect(context.Background())
-	if err == nil || err.Error() != "Poly sign-in rejected — check the panel's admin password" {
+	if err == nil || err.Error() != want {
 		t.Fatalf("connect error = %v", err)
 	}
-	tel, _ := a.Poll(context.Background())
-	if tel.Status != device.StatusOffline || tel.Error != errPolyTCAuth.Error() {
-		t.Fatalf("poll: %s %q", tel.Status, tel.Error)
+	for i := 0; i < 5; i++ {
+		tel, _ := a.Poll(context.Background())
+		if tel.Status != device.StatusOffline || tel.Error != want {
+			t.Fatalf("poll: %s %q", tel.Status, tel.Error)
+		}
+		_ = a.Connect(context.Background())
+		_ = a.Heartbeat(context.Background())
 	}
-	_ = a.Connect(context.Background())
-	_ = a.Heartbeat(context.Background())
 	if f.logins != 1 {
-		t.Fatalf("logins during hold-off = %d, want 1", f.logins)
+		t.Fatalf("sign-in attempts after a rejection = %d, want 1", f.logins)
 	}
 
-	// After the hold-off, one more try (password fixed on the panel side here).
-	now = now.Add(31 * time.Minute)
+	// A settings edit restarts the adapter: a new one signs in again.
 	f.mu.Lock()
 	f.password = "wrong"
 	f.mu.Unlock()
-	tel, _ = a.Poll(context.Background())
-	if tel.Status != device.StatusOnline || f.logins != 2 {
-		t.Fatalf("after hold-off: %s %q logins %d", tel.Status, tel.Error, f.logins)
+	b := newTestPolyTCAt(t, a.baseURL, "wrong")
+	if tel, _ := b.Poll(context.Background()); tel.Status != device.StatusOnline || f.logins != 2 {
+		t.Fatalf("after restart: %s %q logins %d", tel.Status, tel.Error, f.logins)
+	}
+}
+
+func TestPolyTC_OneSignInPerPoll(t *testing.T) {
+	f := newFakeTCPanel()
+	f.deny = map[string]bool{"/rest/system/status": true, "/rest/config": true}
+	a, _ := newTestPolyTC(t, f, "ABC123")
+	if err := a.Connect(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	tel, _ := a.Poll(context.Background())
+	if tel.Status != device.StatusOnline {
+		t.Fatalf("poll: %s %q", tel.Status, tel.Error)
+	}
+	// Connect, then one re-login in the poll; the second refused endpoint is skipped.
+	if f.logins != 2 {
+		t.Errorf("logins = %d, want 2", f.logins)
+	}
+	if _, ok := tel.Metrics["panel_mode"]; ok {
+		t.Error("readings from a refused endpoint")
+	}
+}
+
+func TestPolyTC_RefusesHTTP(t *testing.T) {
+	f := newFakeTCPanel()
+	srv := httptest.NewServer(f.handler(t))
+	defer srv.Close()
+	a := NewPolyTCAdapter(config.DeviceConfig{ID: "tc", Address: srv.URL, Password: "ABC123"})
+	if err := a.Connect(context.Background()); err == nil || !strings.Contains(err.Error(), "HTTPS") {
+		t.Fatalf("connect over http: %v", err)
+	}
+	tel, _ := a.Poll(context.Background())
+	if tel.Status != device.StatusOffline || !strings.Contains(tel.Error, "HTTPS") {
+		t.Errorf("poll over http: %s %q", tel.Status, tel.Error)
+	}
+	if f.logins != 0 {
+		t.Errorf("password sent over http (%d sign-ins)", f.logins)
 	}
 }
 

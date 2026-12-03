@@ -412,10 +412,11 @@ var catalogue = []Info{
 			"response_ms",
 		},
 		ConfigSchema: []ConfigField{
-			{Name: "address", Required: true, Description: "Panel IP or hostname. HTTPS on port 443 is assumed; append :port to override.", Example: "192.168.20.70"},
+			{Name: "address", Required: true, Description: "Panel IP or hostname. HTTPS on port 443 is assumed; append :port to override. http:// addresses are refused, as the password would be sent unencrypted.", Example: "192.168.20.70"},
 			{Name: "username", Required: false, Description: "The panel's admin user. Defaults to admin.", Example: "admin"},
-			{Name: "password", Required: true, Description: "The panel's admin password. Until it's changed, the factory default is the last 6 characters of the panel's serial number, in uppercase. A rejected password shows the panel offline and pauses sign-in attempts for 30 minutes (or until the device is saved again), so the admin account isn't locked out."},
+			{Name: "password", Required: true, Description: "The panel's admin password. Until it's changed, the factory default is the last 6 characters of the panel's serial number, in uppercase. A rejected password shows the panel offline and stops sign-in attempts until the device's settings are changed, so a wrong password costs the panel one failed attempt rather than one per poll."},
 			{Name: "tags.tls_skip_verify", Required: false, Description: "Set to \"true\" to accept the panel's self-signed certificate, which it uses unless you've installed your own.", Example: "true"},
+			{Name: "tags.panel_role", Required: false, Description: "Set to \"booking\" (a standalone room-booking panel) or \"controller\" (an in-room controller paired to a Poly bar) if the panel's role is detected wrongly. Pairing readings are shown only for a controller.", Example: "booking"},
 			{Name: "tags.touch_panel_path", Required: false, Description: "Page the Touch Panel button opens on the panel's web interface. Defaults to / (the settings page).", Example: "/"},
 		},
 		ExampleConfig: `- id: boardroom-booking-panel
@@ -702,7 +703,7 @@ var catalogue = []Info{
 		Name:        "Generic REST",
 		Kind:        KindTransport,
 		Description: "HTTP GET-based polling for devices that expose a plain REST endpoint. Use as a starting point when no vendor adapter fits.",
-		DeviceTypes: []string{"display", "conferencing", "audio", "camera", "control", "avoip", "power", "projector"},
+		DeviceTypes: []string{"display", "conferencing", "audio", "camera", "control", "avoip", "power", "projector", "touch_panel"},
 		Power:       PowerCapability{On: false, Off: false},
 		ConfigSchema: []ConfigField{
 			{Name: "address", Required: true, Description: "Full URL to the endpoint being polled.", Example: "http://192.168.50.10/api/status"},
@@ -722,7 +723,7 @@ var catalogue = []Info{
 		Name:        "Generic WebSocket",
 		Kind:        KindTransport,
 		Description: "Long-lived WebSocket connection with periodic keep-alive probes. Suitable for devices that push state as JSON frames.",
-		DeviceTypes: []string{"display", "conferencing", "audio", "camera", "control", "avoip", "power", "projector"},
+		DeviceTypes: []string{"display", "conferencing", "audio", "camera", "control", "avoip", "power", "projector", "touch_panel"},
 		Power:       PowerCapability{On: false, Off: false},
 		ConfigSchema: []ConfigField{
 			{Name: "address", Required: true, Description: "ws:// or wss:// URL of the endpoint.", Example: "wss://192.168.60.10/socket"},
@@ -782,7 +783,7 @@ var catalogue = []Info{
 		Name:        "ICMP Ping",
 		Kind:        KindProbe,
 		Description: "Network reachability probe. Sends ICMP echoes and records loss and latency. Use for devices with no vendor API — a switch, an unmanaged panel, an IP camera.",
-		DeviceTypes: []string{"display", "conferencing", "audio", "camera", "control", "avoip", "power", "projector"},
+		DeviceTypes: []string{"display", "conferencing", "audio", "camera", "control", "avoip", "power", "projector", "touch_panel"},
 		Power:       PowerCapability{On: false, Off: false},
 		Commands:    []string{"ping"},
 		Metrics: []string{
@@ -808,7 +809,7 @@ var catalogue = []Info{
 		Name:        "Fake device (load test)",
 		Kind:        KindProbe,
 		Description: "Synthetic device for load testing and capacity benchmarking. Does no network I/O — every poll returns generated telemetry with configurable latency, jitter, flap probability, and event rate. Use to spin up hundreds or thousands of devices against a single Collector to measure real throughput. Not intended for production fleets.",
-		DeviceTypes: []string{"display", "conferencing", "audio", "camera", "control", "avoip", "power", "projector"},
+		DeviceTypes: []string{"display", "conferencing", "audio", "camera", "control", "avoip", "power", "projector", "touch_panel"},
 		Power:       PowerCapability{On: false, Off: false},
 		Commands:    []string{"noop", "set_status"},
 		Metrics: []string{

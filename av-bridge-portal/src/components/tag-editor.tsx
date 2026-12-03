@@ -46,7 +46,7 @@ const HINTS: Record<string, string> = {
   cisco_roomos: "Set tls_skip_verify to true for a codec with a self-signed certificate.",
   cisco_tc: "Set tls_skip_verify to true for a codec with a self-signed certificate.",
   poly_videoos: "Set tls_skip_verify to true for a codec with a self-signed certificate.",
-  poly_tc: "Set tls_skip_verify to true for a panel with a self-signed certificate (the default). touch_panel_path sets the page the Touch Panel button opens; / by default.",
+  poly_tc: "Set tls_skip_verify to true for a panel with a self-signed certificate (the default). touch_panel_path sets the page the Touch Panel button opens; / by default. Set panel_role to booking or controller if the panel's role is detected wrongly.",
 };
 
 interface Props {

@@ -37,34 +37,39 @@ import (
 //
 // No XSRF token is sent by this firmware; one is echoed back if a later
 // firmware sends it, as for VideoOS. A 401 or 403 on a read means the
-// session has expired: the adapter signs in again once and retries.
+// session has expired: the adapter signs in again, at most once per poll,
+// and an endpoint still refused after that is skipped until the next poll.
 //
-// A rejected password pauses sign-in attempts for 30 minutes (cleared when
-// the adapter restarts, which a settings edit does), so a wrong password
-// can't lock the panel's admin account.
+// A rejected password stops sign-in attempts until the adapter restarts
+// (a password or tag edit in the portal restarts it), so a wrong password
+// costs the panel's admin account one failed attempt, not one per poll.
 //
-// The panel presents a self-signed certificate: set tags.tls_skip_verify:
-// "true" to accept it. The device TLS profile (tls_compat.go) is used.
+// HTTPS only: an http:// address is refused, as the password would be sent
+// unencrypted. The panel presents a self-signed certificate: set
+// tags.tls_skip_verify: "true" to accept it. The device TLS profile
+// (tls_compat.go) is used.
+//
+// tags.panel_role ("controller" or "booking") overrides the detection of
+// whether the panel is an in-room controller (pairing readings shown) or a
+// standalone booking panel (no pairing readings).
 type PolyTCAdapter struct {
 	device.Base
 
-	client  *http.Client
-	baseURL string
-	now     func() time.Time // swapped out in tests
+	client    *http.Client
+	baseURL   string
+	configErr error // the address can't be used (http://); nothing is sent
 
 	sessionMu sync.Mutex
 	loggedIn  bool
 	xsrfToken string
 
-	holdMu        sync.Mutex
-	authHoldUntil time.Time
+	// authRejected: the panel refused the password. No further sign-in is
+	// attempted until the adapter restarts (a settings edit restarts it).
+	holdMu       sync.Mutex
+	authRejected bool
 }
 
-const (
-	polyTCHTTPTimeout = 15 * time.Second
-	// polyTCAuthHoldOff is how long sign-in attempts pause after a rejection.
-	polyTCAuthHoldOff = 30 * time.Minute
-)
+const polyTCHTTPTimeout = 15 * time.Second
 
 // polyTCError is an error whose text is shown as the reading error in the
 // portal, so it is written as a sentence and never carries an address.
@@ -73,7 +78,10 @@ type polyTCError string
 func (e polyTCError) Error() string { return string(e) }
 
 // errPolyTCAuth is the error for a sign-in the panel refused.
-const errPolyTCAuth = polyTCError("Poly sign-in rejected — check the panel's admin password")
+const errPolyTCAuth = polyTCError("Poly sign-in rejected — check the panel's admin password (sign-in paused until the device's settings are changed)")
+
+// errPolyTCHTTP: the address asks for plain HTTP.
+const errPolyTCHTTP = polyTCError("Poly panel address must use HTTPS — over http:// the admin password would be sent unencrypted")
 
 // polyTCConfigKeys are read with one POST /rest/config per poll. Keys the
 // panel doesn't know, or hasn't set, come back null and are left out.
@@ -84,7 +92,6 @@ var polyTCConfigKeys = []string{
 	"system.ecomode.activeapp",
 	"system.modularroom.mode",
 	"system.modularroom.secondary.pairing.state",
-	"system.modularroom.secondary.pairing.device",
 	"room.pairing.hostmodel",
 	"room.pairing.pairstate",
 	"room.pairing.connectstate",
@@ -102,15 +109,19 @@ var polyTCConfigKeys = []string{
 
 func NewPolyTCAdapter(cfg config.DeviceConfig) *PolyTCAdapter {
 	base := strings.TrimSpace(cfg.Address)
-	if !strings.HasPrefix(base, "http") {
+	var configErr error
+	switch lower := strings.ToLower(base); {
+	case strings.HasPrefix(lower, "http://"):
+		configErr = errPolyTCHTTP
+	case !strings.HasPrefix(lower, "https://"):
 		base = "https://" + base
 	}
 	base = strings.TrimRight(base, "/")
 	jar, _ := cookiejar.New(nil)
 	return &PolyTCAdapter{
-		Base:    device.NewBase(cfg),
-		baseURL: base,
-		now:     time.Now,
+		Base:      device.NewBase(cfg),
+		baseURL:   base,
+		configErr: configErr,
 		client: &http.Client{
 			Timeout: polyTCHTTPTimeout,
 			Jar:     jar,
@@ -149,25 +160,34 @@ func (a *PolyTCAdapter) Disconnect() error {
 
 // Heartbeat keeps the session warm between polls.
 func (a *PolyTCAdapter) Heartbeat(ctx context.Context) error {
-	_, err := a.doWithReauth(ctx, http.MethodGet, "/rest/system", nil)
+	logins := 1
+	_, err := a.doWithReauth(ctx, &logins, http.MethodGet, "/rest/system", nil)
 	return err
 }
 
-// authHeld reports whether sign-in attempts are paused.
+// authHeld reports whether sign-in attempts are stopped after a rejection.
 func (a *PolyTCAdapter) authHeld() bool {
 	a.holdMu.Lock()
 	defer a.holdMu.Unlock()
-	return !a.authHoldUntil.IsZero() && a.now().Before(a.authHoldUntil)
+	return a.authRejected
 }
 
-// login signs in, unless sign-in attempts are paused after a rejection.
+// login signs in, unless the address is unusable or a rejected password
+// has stopped sign-in attempts.
 func (a *PolyTCAdapter) login(ctx context.Context) error {
+	if a.configErr != nil {
+		return a.configErr
+	}
 	if a.authHeld() {
 		return errPolyTCAuth
 	}
 
 	a.sessionMu.Lock()
 	defer a.sessionMu.Unlock()
+	// Another caller may have been refused while this one waited.
+	if a.authHeld() {
+		return errPolyTCAuth
+	}
 	a.loggedIn = false
 
 	username := a.Cfg.Username
@@ -190,12 +210,11 @@ func (a *PolyTCAdapter) login(ctx context.Context) error {
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		until := a.now().Add(polyTCAuthHoldOff)
 		a.holdMu.Lock()
-		a.authHoldUntil = until
+		a.authRejected = true
 		a.holdMu.Unlock()
-		slog.Warn("poly_tc sign-in rejected; pausing sign-in attempts to avoid locking the account",
-			"device", a.Cfg.ID, "until", until.Local().Format("15:04"))
+		slog.Warn("poly_tc sign-in rejected; no further sign-in until the device's settings are changed",
+			"device", a.Cfg.ID)
 		return errPolyTCAuth
 	}
 	if resp.StatusCode >= 400 {
@@ -237,14 +256,23 @@ func polyTCNetError(err error) error {
 	return polyTCError("Poly panel unreachable")
 }
 
-// doWithReauth signs in if there is no session, and once more if the panel
-// says the session has expired.
-func (a *PolyTCAdapter) doWithReauth(ctx context.Context, method, path string, body any) ([]byte, error) {
+// doWithReauth signs in if there is no session, or if the panel says the
+// session has expired, while *logins allows it (one sign-in per poll). With
+// none left, a refused request returns errSessionExpired: the caller skips
+// that endpoint until the next poll.
+func (a *PolyTCAdapter) doWithReauth(ctx context.Context, logins *int, method, path string, body any) ([]byte, error) {
+	signIn := func() error {
+		if *logins <= 0 {
+			return errSessionExpired
+		}
+		*logins--
+		return a.login(ctx)
+	}
 	a.sessionMu.Lock()
 	in := a.loggedIn
 	a.sessionMu.Unlock()
 	if !in {
-		if err := a.login(ctx); err != nil {
+		if err := signIn(); err != nil {
 			return nil, err
 		}
 	}
@@ -252,7 +280,7 @@ func (a *PolyTCAdapter) doWithReauth(ctx context.Context, method, path string, b
 	if err == nil || !errors.Is(err, errSessionExpired) {
 		return resp, err
 	}
-	if err := a.login(ctx); err != nil {
+	if err := signIn(); err != nil {
 		return nil, err
 	}
 	return a.do(ctx, method, path, body)
@@ -323,8 +351,9 @@ type polyTCSystem struct {
 func (a *PolyTCAdapter) Poll(ctx context.Context) (*device.Telemetry, error) {
 	t := a.BaseTelemetry()
 	start := time.Now()
+	logins := 1 // at most one sign-in per poll
 
-	body, err := a.doWithReauth(ctx, http.MethodGet, "/rest/system", nil)
+	body, err := a.doWithReauth(ctx, &logins, http.MethodGet, "/rest/system", nil)
 	if err != nil {
 		if errors.Is(err, errSessionExpired) {
 			err = polyTCError("Poly panel refused the session")
@@ -340,7 +369,7 @@ func (a *PolyTCAdapter) Poll(ctx context.Context) (*device.Telemetry, error) {
 	}
 
 	var status []polyTCStatus
-	if b, sErr := a.doWithReauth(ctx, http.MethodGet, "/rest/system/status", nil); sErr == nil {
+	if b, sErr := a.doWithReauth(ctx, &logins, http.MethodGet, "/rest/system/status", nil); sErr == nil {
 		if jErr := json.Unmarshal(b, &status); jErr != nil {
 			slog.Debug("poly_tc /rest/system/status unreadable", "device", a.Cfg.ID, "error", jErr)
 		}
@@ -349,13 +378,13 @@ func (a *PolyTCAdapter) Poll(ctx context.Context) (*device.Telemetry, error) {
 	}
 
 	vars := map[string]any{}
-	if b, cErr := a.doWithReauth(ctx, http.MethodPost, "/rest/config", map[string]any{"names": polyTCConfigKeys}); cErr == nil {
+	if b, cErr := a.doWithReauth(ctx, &logins, http.MethodPost, "/rest/config", map[string]any{"names": polyTCConfigKeys}); cErr == nil {
 		vars = polyTCConfigVars(b)
 	} else {
 		slog.Debug("poly_tc poll endpoint failed", "device", a.Cfg.ID, "endpoint", "/rest/config", "error", cErr)
 	}
 
-	metrics := polyTCReadings(sys, status, vars)
+	metrics := polyTCReadings(sys, status, vars, a.Cfg.Tags["panel_role"])
 	metrics["response_ms"] = time.Since(start).Milliseconds()
 
 	a.SetStatus(device.StatusOnline)
@@ -407,7 +436,10 @@ func polyTCString(v any) string {
 // polyTCReadings maps the panel's replies to readings. Empty or null
 // values are left out. No addresses, hostnames or ids are read into it
 // apart from the identity MAC address.
-func polyTCReadings(sys polyTCSystem, status []polyTCStatus, vars map[string]any) map[string]any {
+//
+// role is the panel_role tag: "controller" or "booking" overrides the
+// controller detection; anything else leaves it to the panel's settings.
+func polyTCReadings(sys polyTCSystem, status []polyTCStatus, vars map[string]any, role string) map[string]any {
 	m := map[string]any{"make": "Poly"}
 	setStr := func(key string, vals ...string) {
 		for _, v := range vals {
@@ -433,20 +465,21 @@ func polyTCReadings(sys polyTCSystem, status []polyTCStatus, vars map[string]any
 		m["reboot_needed"] = *sys.RebootNeeded
 	}
 	// uptime was 0.0 on the TC10 probed: only a positive value is reported.
+	// unverified: confirm on a panel — the unit is assumed to be seconds.
 	if sys.Uptime != nil && *sys.Uptime > 0 {
 		m["uptime_s"] = int64(*sys.Uptime)
 	}
 
 	// Mode and app. Seen on a standalone booking panel: Teams, Secondary.
-	setStr("panel_mode", cfg("system.ecomode.activeapp")) // unverified: confirm on a paired panel (Zoom and other app names)
-	setStr("room_role", cfg("system.modularroom.mode"))   // unverified: confirm on a paired panel (values other than "Secondary")
-	setStr("persona", cfg("management.persona.defaultpersona"))
+	setStr("panel_mode", cfg("system.ecomode.activeapp"))       // unverified: confirm on a paired panel (Zoom and other app names)
+	setStr("room_role", cfg("system.modularroom.mode"))         // unverified: confirm on a paired panel (values other than "Secondary")
+	setStr("persona", cfg("management.persona.defaultpersona")) // unverified: confirm on a panel (values other than "Teams")
 	setBool := func(key, name string) {
 		if b, ok := polyTCBool(vars[name]); ok {
 			m[key] = b
 		}
 	}
-	setBool("teams_shared_account", "ecosystem.app.teams.sharedaccount")
+	setBool("teams_shared_account", "ecosystem.app.teams.sharedaccount") // unverified: confirm on a panel
 	setBool("auto_update", "softupdate.automaticsoftupdate.enabled")
 	setBool("provisioning_enabled", "management.provisioning.enabled")
 
@@ -454,15 +487,18 @@ func polyTCReadings(sys polyTCSystem, status []polyTCStatus, vars map[string]any
 	// standalone panel (a booking panel outside the room) is "Secondary"
 	// and "UnPaired" by design, so its pairing state is left out rather
 	// than shown as if something were wrong. Nothing alerts on pairing.
-	if polyTCIsController(vars) {
+	controller := polyTCIsController(vars)
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case "controller":
+		controller = true
+	case "booking":
+		controller = false
+	}
+	if controller {
 		// unverified: confirm on a paired panel — only "UnPaired" has been seen.
 		setStr("pairing_state", cfg("system.modularroom.secondary.pairing.state"))
-		// unverified: confirm on a paired panel — both keys were null/empty on a standalone panel.
-		pairedModel := cfg("room.pairing.hostmodel")
-		if pairedModel == "" && polyTCLooksLikeModel(cfg("system.modularroom.secondary.pairing.device")) {
-			pairedModel = cfg("system.modularroom.secondary.pairing.device")
-		}
-		setStr("paired_device_model", pairedModel)
+		// unverified: confirm on a paired panel — null on a standalone panel.
+		setStr("paired_device_model", cfg("room.pairing.hostmodel"))
 		// unverified: confirm on a paired panel — null on a standalone panel.
 		setBool("paired_connected", "room.device.connected")
 	}
@@ -514,31 +550,28 @@ func polyTCBool(v any) (bool, bool) {
 
 // polyTCIsController: the panel is used as an in-room controller (paired
 // to a Poly bar) rather than standalone — its room role isn't "Secondary",
-// or the room.pairing / room.device keys carry values.
+// its pairing state isn't "UnPaired", or the room.pairing / room.device
+// keys carry values (false and "false" don't count).
 // unverified: confirm on a paired panel.
 func polyTCIsController(vars map[string]any) bool {
 	if mode := polyTCString(vars["system.modularroom.mode"]); mode != "" && !strings.EqualFold(mode, "Secondary") {
 		return true
 	}
+	if st := polyTCString(vars["system.modularroom.secondary.pairing.state"]); st != "" && !strings.EqualFold(st, "UnPaired") {
+		return true
+	}
 	for _, k := range []string{"room.pairing.hostmodel", "room.pairing.pairstate", "room.pairing.connectstate", "room.device.connected"} {
+		if b, ok := polyTCBool(vars[k]); ok {
+			if b {
+				return true
+			}
+			continue
+		}
 		if polyTCString(vars[k]) != "" {
 			return true
 		}
 	}
 	return false
-}
-
-// polyTCLooksLikeModel: the pairing "device" setting is shown only when it
-// reads as a model name, never as an address (IP, MAC or hostname).
-func polyTCLooksLikeModel(s string) bool {
-	s = strings.TrimSpace(s)
-	if s == "" || net.ParseIP(s) != nil || strings.ContainsAny(s, ".:/@\\") {
-		return false
-	}
-	if _, err := net.ParseMAC(s); err == nil {
-		return false
-	}
-	return strings.IndexFunc(s, func(r rune) bool { return r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' }) >= 0
 }
 
 // ── Commands and capabilities ────────────────────────────────────────────

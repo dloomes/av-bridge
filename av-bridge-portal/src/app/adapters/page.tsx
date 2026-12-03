@@ -22,7 +22,7 @@ import { Modal } from "@/components/modal";
 import { usePolling } from "@/hooks/usePolling";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import type { AdapterInfo, AdapterKind } from "@/lib/types";
+import { DEVICE_TYPE_LABELS, type AdapterInfo, type AdapterKind, type DeviceType } from "@/lib/types";
 
 // A compact, searchable list: one row per adapter, grouped by kind, with the
 // full reference (commands, metrics, config fields, example) in a modal.
@@ -193,7 +193,7 @@ export default function AdaptersPage() {
                   <option value="">All device types</option>
                   {deviceTypes.map((t) => (
                     <option key={t} value={t}>
-                      {t.charAt(0).toUpperCase() + t.slice(1)}
+                      {deviceTypeLabel(t)}
                     </option>
                   ))}
                 </select>
@@ -329,6 +329,12 @@ function capabilitySummary(a: AdapterInfo): string {
   return parts.join(" · ");
 }
 
+// A device type's label ("Touch panel", "AV-over-IP"); unknown types are
+// capitalised.
+function deviceTypeLabel(t: string): string {
+  return DEVICE_TYPE_LABELS[t as DeviceType] ?? t.charAt(0).toUpperCase() + t.slice(1);
+}
+
 // Generic adapters work with every device type; one "Any device" chip
 // reads better than five.
 const ALL_TYPES_THRESHOLD = 4;
@@ -337,7 +343,7 @@ function DeviceTypeChips({ types }: { types: string[] }) {
   const shown =
     types.length >= ALL_TYPES_THRESHOLD
       ? ["Any device"]
-      : types.map((t) => t.charAt(0).toUpperCase() + t.slice(1));
+      : types.map(deviceTypeLabel);
   return (
     <>
       {shown.map((t) => (
@@ -429,8 +435,8 @@ function AdapterDetails({ adapter: a }: { adapter: AdapterInfo }) {
 
       <div className="flex flex-wrap gap-1.5">
         {a.device_types.map((t) => (
-          <span key={t} className="rounded-full border border-border/60 px-2 py-0.5 text-[11px] text-muted-foreground capitalize">
-            {t}
+          <span key={t} className="rounded-full border border-border/60 px-2 py-0.5 text-[11px] text-muted-foreground">
+            {deviceTypeLabel(t)}
           </span>
         ))}
         {power && (
