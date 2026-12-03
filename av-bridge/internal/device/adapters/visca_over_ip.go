@@ -114,6 +114,11 @@ func (a *ViscaOverIPAdapter) Connect(ctx context.Context) error {
 		a.SetStatus(device.StatusOffline)
 		return fmt.Errorf("visca_over_ip: dial %s: %w", raddr, err)
 	}
+	// The hub reconnects an offline device every heartbeat: close the
+	// previous socket so its read loop ends instead of leaking.
+	if a.conn != nil {
+		_ = a.conn.Close()
+	}
 	a.conn = conn
 	a.SetStatus(device.StatusOnline)
 
@@ -122,7 +127,7 @@ func (a *ViscaOverIPAdapter) Connect(ctx context.Context) error {
 	// bridge don't rely on the camera remembering our last number.
 	a.seq.Store(1)
 
-	go a.readLoop(ctx)
+	go a.readLoop(ctx, conn)
 
 	// Fire IF_Clear so the camera drops any in-flight from a previous
 	// session. 2-second budget — camera responds within tens of ms.
@@ -148,7 +153,7 @@ func (a *ViscaOverIPAdapter) Disconnect() error {
 // readLoop consumes datagrams from the UDP socket and hands them to
 // whichever SendCommand is waiting for that sequence number. Fires until
 // the connection is closed or the context is cancelled.
-func (a *ViscaOverIPAdapter) readLoop(ctx context.Context) {
+func (a *ViscaOverIPAdapter) readLoop(ctx context.Context, conn *net.UDPConn) {
 	buf := make([]byte, 1024)
 	for {
 		select {
@@ -156,11 +161,10 @@ func (a *ViscaOverIPAdapter) readLoop(ctx context.Context) {
 			return
 		default:
 		}
-		if a.conn == nil {
-			return
-		}
-		_ = a.conn.SetReadDeadline(time.Now().Add(2 * time.Second))
-		n, err := a.conn.Read(buf)
+		// Each loop owns its socket: a reconnect closes the old one, which
+		// ends this loop rather than leaving it reading the new socket.
+		_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+		n, err := conn.Read(buf)
 		if err != nil {
 			if netErr, ok := err.(net.Error); ok && netErr.Timeout() {
 				continue // just a poll wake-up
@@ -273,7 +277,16 @@ func (a *ViscaOverIPAdapter) Poll(ctx context.Context) (*device.Telemetry, error
 
 	metrics := map[string]any{}
 
-	if reply, err := a.roundTrip(ctx, viscaPayloadInquiry, viscaInqPower()); err == nil {
+	// UDP has no connection to lose, so a reply to one of these inquiries
+	// is the only proof the camera is there. Without this, an unplugged
+	// camera kept reporting online indefinitely.
+	answered := false
+	var lastErr error
+
+	if reply, err := a.roundTrip(ctx, viscaPayloadInquiry, viscaInqPower()); err != nil {
+		lastErr = err
+	} else {
+		answered = true
 		if on, perr := parseInqPower(reply); perr == nil {
 			metrics["power"] = onOffString(on)
 			a.teleMu.Lock()
@@ -281,7 +294,10 @@ func (a *ViscaOverIPAdapter) Poll(ctx context.Context) (*device.Telemetry, error
 			a.teleMu.Unlock()
 		}
 	}
-	if reply, err := a.roundTrip(ctx, viscaPayloadInquiry, viscaInqZoomPos()); err == nil {
+	if reply, err := a.roundTrip(ctx, viscaPayloadInquiry, viscaInqZoomPos()); err != nil {
+		lastErr = err
+	} else {
+		answered = true
 		if pos, perr := parseInqZoomPos(reply); perr == nil {
 			metrics["zoom_position"] = pos
 			metrics["zoom_percent"] = viscaZoomPercent(pos)
@@ -291,6 +307,14 @@ func (a *ViscaOverIPAdapter) Poll(ctx context.Context) (*device.Telemetry, error
 			a.teleMu.Unlock()
 		}
 	}
+	if !answered {
+		a.SetStatus(device.StatusOffline)
+		t := a.BaseTelemetry()
+		t.Status = device.StatusOffline
+		t.Error = fmt.Sprintf("camera not responding: %v", lastErr)
+		return t, nil
+	}
+	a.SetStatus(device.StatusOnline)
 	a.teleMu.RLock()
 	version := a.tele.versionString
 	probed := a.tele.lumensProbed
