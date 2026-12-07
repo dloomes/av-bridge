@@ -29,7 +29,7 @@ import type {
   Subscription,
   UpdateDeviceBody,
 } from "@/lib/types";
-import { DEVICE_TYPE_LABELS, DEVICE_TYPES, isCloudSource } from "@/lib/types";
+import { DEVICE_TYPE_LABELS, DEVICE_TYPES, isAdapterEnabled, isCloudSource } from "@/lib/types";
 
 const TYPES = DEVICE_TYPES;
 
@@ -480,7 +480,9 @@ export function DeviceForm({
         setRooms(rs);
         setBuildings(bs);
         setAssets(as);
-        setAdapters(ads);
+        // Only adapters in the customer's adapter library can be chosen
+        // (the cloud refuses others). A device being edited keeps its own.
+        setAdapters(ads.filter((a) => isAdapterEnabled(a) || a.id === initial?.protocol));
         // Auto-select the only collector when creating, so the operator
         // doesn't have to pick from a list of one.
         if (mode === "create" && cs.length === 1 && !form.collector_id) {

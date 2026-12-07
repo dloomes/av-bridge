@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { apiMessage } from "@/lib/api-error";
 import type { CloudSource, DeviceDetail, Integration, LensDevice, NamedRow, NeatDevice } from "@/lib/types";
-import { CLOUD_SOURCE_LABELS, DEVICE_TYPE_LABELS } from "@/lib/types";
+import { CLOUD_SOURCE_LABELS, DEVICE_TYPE_LABELS, isAdapterEnabled } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const labelClass = "text-xs font-medium text-muted-foreground uppercase tracking-wide";
@@ -96,7 +96,8 @@ export function TeamsRoomForm({
   const connected = useMemo(() => {
     const ok = (p: CloudSource) => {
       const i = integrations?.find((x) => x.provider === p);
-      return i?.status === "connected" || i?.status === "error";
+      // Only integrations in the customer's adapter library can add devices.
+      return !!i && isAdapterEnabled(i) && (i.status === "connected" || i.status === "error");
     };
     return { poly_lens: ok("poly_lens"), neat_pulse: ok("neat_pulse") };
   }, [integrations]);

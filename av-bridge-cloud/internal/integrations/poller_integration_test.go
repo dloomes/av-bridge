@@ -233,6 +233,7 @@ type tenantFixture struct {
 func (e *env) tenant(account string, externals ...string) tenantFixture {
 	enc, _ := e.cipher.Encrypt([]byte("fake-lens-secret"))
 	cust := e.q(`INSERT INTO customers (name) VALUES ('poller-fake') RETURNING id::text`)
+	e.exec(`INSERT INTO customer_adapters (customer_id, adapter_id) VALUES ($1, 'poly_lens')`, cust)
 	integ := e.q(`INSERT INTO integrations (customer_id, provider, status, client_id, secret_enc, account_id)
 	              VALUES ($1, 'poly_lens', 'connected', 'fake-client', $2, $3) RETURNING id::text`, cust, enc, account)
 	f := tenantFixture{cust: cust, integ: integ, devs: map[string]string{}}
@@ -467,6 +468,31 @@ func TestPollOffboardingCustomerNotPolled(t *testing.T) {
 	}
 	if n := e.gqlCalls("acct-offb"); n != 0 {
 		t.Fatalf("offboarding customer's integration called Lens %d times", n)
+	}
+}
+
+// An integration whose provider isn't in the customer's adapter library is
+// not polled, and its devices are left alone.
+func TestPollSkipsProviderNotInLibrary(t *testing.T) {
+	e := newEnv(t)
+	f := e.tenant("acct-lib-off", "ext-1")
+	e.exec(`DELETE FROM customer_adapters WHERE customer_id = $1`, f.cust)
+	if err := e.poller(nil, nil, f.cust).PollOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.gqlCalls("acct-lib-off"); n != 0 {
+		t.Fatalf("integration outside the adapter library called Lens %d times", n)
+	}
+	if status, _, fresh := e.dev(f.devs["ext-1"]); fresh || status == "online" {
+		t.Errorf("device of a skipped integration was written: %s fresh=%v", status, fresh)
+	}
+	// Switched back on, it is polled again.
+	e.exec(`INSERT INTO customer_adapters (customer_id, adapter_id) VALUES ($1, 'poly_lens')`, f.cust)
+	if err := e.poller(nil, nil, f.cust).PollOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.gqlCalls("acct-lib-off"); n == 0 {
+		t.Fatal("re-enabled integration was not polled")
 	}
 }
 

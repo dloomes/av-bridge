@@ -56,6 +56,9 @@ type Info struct {
 	ExampleConfig   string          `json:"example_config"`
 	DocsURL         string          `json:"docs_url,omitempty"`
 	DeviceCount     int             `json:"device_count"`
+	// Enabled says whether the adapter is in the customer's adapter
+	// library (per request). Customers only ever see enabled adapters.
+	Enabled bool `json:"enabled"`
 }
 
 // Catalogue returns a copy of the static adapter registry. Callers may

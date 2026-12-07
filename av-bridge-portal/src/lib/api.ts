@@ -1,5 +1,6 @@
 import type {
   AdapterInfo,
+  AdapterLibrary,
   AlertItem,
   AlertsSummary,
   APITokenRow,
@@ -1780,6 +1781,18 @@ export const api = {
 
   listAdapters: (signal?: AbortSignal) =>
     request<AdapterInfo[]>("/api/v1/adapters", { signal }),
+
+  getAdapterLibrary: (signal?: AbortSignal) =>
+    request<AdapterLibrary>("/api/v1/adapter-library", { signal }),
+
+  // Involve only: switch an adapter on or off for the current customer.
+  // Switching off is refused (409) while devices use it or the integration
+  // is connected.
+  setAdapterEnabled: (id: string, enabled: boolean) =>
+    request<{ id: string; enabled: boolean; in_use: number }>(
+      `/api/v1/adapter-library/${encodeURIComponent(id)}`,
+      { method: "PUT", body: JSON.stringify({ enabled }) }
+    ),
 
   listRegions: (signal?: AbortSignal) =>
     request<NamedRow[]>("/api/v1/regions", { signal }),

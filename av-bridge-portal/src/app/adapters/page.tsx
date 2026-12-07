@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
   Boxes,
   Check,
@@ -22,7 +23,7 @@ import { Modal } from "@/components/modal";
 import { usePolling } from "@/hooks/usePolling";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import { DEVICE_TYPE_LABELS, type AdapterInfo, type AdapterKind, type DeviceType } from "@/lib/types";
+import { DEVICE_TYPE_LABELS, isAdapterEnabled, type AdapterInfo, type AdapterKind, type DeviceType } from "@/lib/types";
 
 // A compact, searchable list: one row per adapter, grouped by kind, with the
 // full reference (commands, metrics, config fields, example) in a modal.
@@ -91,7 +92,10 @@ export default function AdaptersPage() {
     window.history.replaceState(null, "", url);
   };
 
-  const all = useMemo(() => data ?? [], [data]);
+  // Only adapters in this customer's adapter library. Customers are only
+  // sent those; Involve users get every adapter and manage the library on
+  // its own page.
+  const all = useMemo(() => (data ?? []).filter(isAdapterEnabled), [data]);
   const deviceTypes = useMemo(
     () => Array.from(new Set(all.flatMap((a) => a.device_types))).sort(),
     [all]
@@ -147,6 +151,11 @@ export default function AdaptersPage() {
               <h1 className="text-xl font-semibold leading-tight">Adapters</h1>
               <p className="text-sm text-muted-foreground leading-tight">
                 What each adapter does, how to configure it, and how many devices are using it.
+                {" "}The adapters enabled for you are listed in the{" "}
+                <Link href="/adapter-library" className="text-primary hover:underline">
+                  Adapter library
+                </Link>
+                .
               </p>
             </div>
           </div>

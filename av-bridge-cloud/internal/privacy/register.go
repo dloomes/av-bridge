@@ -120,6 +120,7 @@ var Personal = []Entry{
 	{Table: "firmware_targets", Column: "updated_by", Key: KeyEmail, Category: "activity", Action: ActReplace, Scoped: true},
 	{Table: "integrations", Column: "created_by", Key: KeyEmail, Category: "activity", Action: ActReplace, Scoped: true},
 	{Table: "integrations", Column: "updated_by", Key: KeyEmail, Category: "activity", Action: ActReplace, Scoped: true},
+	{Table: "customer_adapters", Column: "enabled_by", Key: KeyEmail, Category: "activity", Action: ActReplace, Scoped: true},
 	{Table: "schedule_date", Column: "created_by", Key: KeyEmail, Category: "activity", Action: ActReplace, Scoped: true},
 
 	// The roadmap is global (no customer), so these are not Scoped; only

@@ -929,6 +929,36 @@ export interface AdapterInfo {
   example_config: string;
   docs_url?: string;
   device_count: number;
+  // In the customer's adapter library. Customers are only sent enabled
+  // adapters; Involve users get every adapter with this flag. Absent from
+  // an older cloud, which means enabled.
+  enabled?: boolean;
+}
+
+// Adapter library: a customer's enabled adapters (GET /api/v1/adapter-library).
+// Only Involve users (can_manage) may switch them on or off.
+export interface AdapterLibraryItem {
+  id: string;
+  name: string;
+  vendor?: string;
+  kind: AdapterKind | "integration";
+  description: string;
+  device_types: string[];
+  enabled: boolean;
+  in_use: number;
+  connected?: boolean;
+  enabled_at?: string;
+  enabled_by?: string;
+}
+
+export interface AdapterLibrary {
+  can_manage: boolean;
+  items: AdapterLibraryItem[];
+}
+
+// isAdapterEnabled: absent (older cloud) counts as enabled.
+export function isAdapterEnabled(a: { enabled?: boolean }): boolean {
+  return a.enabled !== false;
 }
 
 // Product roadmap (Involve's own plans). Mirrors cloud internal/roadmap.
@@ -1035,6 +1065,8 @@ export interface Integration {
   last_success_at?: string;
   last_error?: string;
   linked_devices: number;
+  // In the customer's adapter library (absent from an older cloud: enabled).
+  enabled?: boolean;
 }
 
 export interface LensAccount {

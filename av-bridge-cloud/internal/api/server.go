@@ -323,6 +323,10 @@ func NewServer(addr string, ingest, adminCollectors http.Handler, portal *Portal
 		}
 		mux.Handle("GET /api/v1/rooms", wrapPerm(portalauth.PermViewDashboard, portal.Portal.ListRooms))
 		mux.Handle("GET /api/v1/adapters", wrapPerm(portalauth.PermViewDashboard, portal.Portal.ListAdapters))
+		// Adapter library: customers read their enabled adapters; only
+		// Involve users may switch one on or off (403 in the handler).
+		mux.Handle("GET /api/v1/adapter-library", wrapPerm(portalauth.PermViewDashboard, portal.Portal.GetAdapterLibrary))
+		mux.Handle("PUT /api/v1/adapter-library/{adapter_id}", wrap(portal.Portal.SetAdapterEnabled))
 		mux.Handle("GET /api/v1/commands/{id}", wrapPerm(portalauth.PermViewDashboard, portal.Portal.GetCommand))
 		if portal.WSHub != nil {
 			mux.Handle("GET /ws/events",

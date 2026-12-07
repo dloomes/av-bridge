@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dloomes/av-bridge-cloud/internal/adapterlib"
 	"github.com/dloomes/av-bridge-cloud/internal/adapters"
 	"github.com/dloomes/av-bridge-cloud/internal/audit"
 	"github.com/dloomes/av-bridge-cloud/internal/notify"
@@ -1263,11 +1264,16 @@ func (h *Handler) CreateDevice(w http.ResponseWriter, r *http.Request) {
 	}
 	switch req.Source {
 	case "", sourceCollector:
-	case sourcePolyLens:
-		h.createLensDevice(w, r, req)
-		return
-	case sourceNeatPulse:
-		h.createNeatDevice(w, r, req)
+	case sourcePolyLens, sourceNeatPulse:
+		// Adapter library: the integration must be enabled for this customer.
+		if !h.requireAdapterEnabled(w, r, req.Source) {
+			return
+		}
+		if req.Source == sourcePolyLens {
+			h.createLensDevice(w, r, req)
+		} else {
+			h.createNeatDevice(w, r, req)
+		}
 		return
 	default:
 		writeErr(w, http.StatusBadRequest, "unsupported source")
@@ -1310,9 +1316,21 @@ func (h *Handler) CreateDevice(w http.ResponseWriter, r *http.Request) {
 		roomBad        bool
 		assetBad       bool
 		duplicate      bool
+		adapterOff     bool
 		assetInlineErr error
 	)
 	ok := h.withTenant(w, r, func(ctx context.Context, tx pgx.Tx) error {
+		// Adapter library: the protocol must be enabled for this customer.
+		if req.Protocol != "" {
+			on, err := adapterlib.IsEnabled(ctx, tx, req.Protocol)
+			if err != nil {
+				return err
+			}
+			if !on {
+				adapterOff = true
+				return nil
+			}
+		}
 		// Confirm the collector belongs to this customer (RLS-aware).
 		// Must exist in this tenant (RLS) and not be a standby — a
 		// group's devices live on its primary.
@@ -1402,6 +1420,10 @@ func (h *Handler) CreateDevice(w http.ResponseWriter, r *http.Request) {
 		}))
 	})
 	if !ok {
+		return
+	}
+	if adapterOff {
+		writeErr(w, http.StatusBadRequest, adapterlib.NotEnabledMsg)
 		return
 	}
 	if collectorBad {
@@ -1714,7 +1736,22 @@ func (h *Handler) UpdateDevice(w http.ResponseWriter, r *http.Request) {
 
 	var rowsAffected int64
 	var assetInlineErr error
+	// Adapter library: a protocol change must be to an enabled protocol.
+	// (A device keeps running on its current protocol: switching that off
+	// is refused while the device exists.)
+	checkProtocol := devSource == sourceCollector && newProtocol != "" && newProtocol != curProtocol
+	adapterOff := false
 	ok := h.withTenant(w, r, func(ctx context.Context, tx pgx.Tx) error {
+		if checkProtocol {
+			on, err := adapterlib.IsEnabled(ctx, tx, newProtocol)
+			if err != nil {
+				return err
+			}
+			if !on {
+				adapterOff = true
+				return nil
+			}
+		}
 		before, err := audit.SnapshotDevice(ctx, tx, id)
 		if err != nil {
 			return err
@@ -1927,6 +1964,10 @@ func (h *Handler) UpdateDevice(w http.ResponseWriter, r *http.Request) {
 		}))
 	})
 	if !ok {
+		return
+	}
+	if adapterOff {
+		writeErr(w, http.StatusBadRequest, adapterlib.NotEnabledMsg)
 		return
 	}
 	if assetInlineErr != nil {

@@ -61,6 +61,7 @@ func TestLensDeviceCreateDelete(t *testing.T) {
 		return s
 	}
 	cust := q(`INSERT INTO customers (name) VALUES ('lens-crud-fake') RETURNING id::text`)
+	enableAdapters(t, su, cust)
 
 	// Fake Lens: five Teams Rooms in acct-a; records tag mutations.
 	var mu sync.Mutex

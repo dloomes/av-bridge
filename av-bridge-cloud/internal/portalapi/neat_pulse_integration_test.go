@@ -116,6 +116,7 @@ func TestNeatPulseAPI(t *testing.T) {
 	}
 
 	cust := q(`INSERT INTO customers (name) VALUES ('neat-api-fake') RETURNING id::text`)
+	enableAdapters(t, su, cust)
 	col := q(`INSERT INTO collectors (customer_id, bridge_collector_id, name, hmac_secret_enc, last_seen_at)
 	          VALUES ($1::uuid, 'na-' || $1::text, 'na', '\x00', now()) RETURNING id::text`, cust)
 	// A Collector device the picker must recognise by serial (case-insensitive).

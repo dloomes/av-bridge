@@ -154,4 +154,44 @@ func TestConfigResync(t *testing.T) {
 		got.Devices[0].ConfigStamp, dev).Scan(&same); err != nil || !same {
 		t.Errorf("config_stamp %q doesn't round-trip to config_updated_at (%v)", got.Devices[0].ConfigStamp, err)
 	}
+
+	// Adapter library: the pull always carries the customer's enabled
+	// protocols, an empty list (not absent) when none are enabled, and a
+	// change to the library makes the bridge re-pull.
+	allowed := func() []string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		cfg.Get(rec, signed("/bridge/config"))
+		var out struct {
+			Allowed *[]string `json:"allowed_protocols"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || out.Allowed == nil {
+			t.Fatalf("allowed_protocols missing from %s (%v)", rec.Body.String(), err)
+		}
+		return *out.Allowed
+	}
+	if a := allowed(); len(a) != 0 {
+		t.Fatalf("empty library: allowed_protocols = %v, want []", a)
+	}
+	if resync, _ := poll(); resync {
+		t.Fatal("resync should be clear after the pull")
+	}
+	go func() {
+		time.Sleep(500 * time.Millisecond)
+		_, _ = su.Exec(ctx, `INSERT INTO customer_adapters (customer_id, adapter_id)
+		                     VALUES ($1, 'ping'), ($1, 'poly_lens')`, cust)
+	}()
+	if resync, took := poll(); !resync || took > 2*time.Second {
+		t.Fatalf("after a library change: resync=%v took=%v, want true within ~0.5s", resync, took)
+	}
+	// Integrations aren't Collector protocols, so they're not in the list.
+	if a := allowed(); len(a) != 1 || a[0] != "ping" {
+		t.Errorf("allowed_protocols = %v, want [ping]", a)
+	}
+	if _, err := su.Exec(ctx, `DELETE FROM customer_adapters WHERE customer_id = $1 AND adapter_id = 'ping'`, cust); err != nil {
+		t.Fatal(err)
+	}
+	if resync, _ := poll(); !resync {
+		t.Fatal("switching an adapter off should make the bridge re-pull")
+	}
 }

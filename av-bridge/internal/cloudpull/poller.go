@@ -131,6 +131,10 @@ type getResp struct {
 	// HA: the collector is in a warm-standby group. It then never starts
 	// on a cached device list — it waits for the cloud's lease.
 	HA bool `json:"ha,omitempty"`
+	// AllowedProtocols is the customer's adapter library: the protocols
+	// this Collector may run. Absent (or null, from a cloud that predates
+	// the library) allows every protocol; an empty list allows none.
+	AllowedProtocols *[]string `json:"allowed_protocols"`
 }
 
 type putReq struct {
@@ -247,7 +251,7 @@ func (p *Poller) syncOnce(ctx context.Context) {
 	}
 	devices := resp.Devices
 	if p.cachePath != "" {
-		if err := saveCache(p.cachePath, p.cfg.HMACSecret, devices, resp.HA); err != nil {
+		if err := saveCache(p.cachePath, p.cfg.HMACSecret, devices, resp.HA, resp.AllowedProtocols); err != nil {
 			slog.Warn("device cache write failed", "path", p.cachePath, "error", err)
 		}
 	}
@@ -289,6 +293,7 @@ func (p *Poller) syncOnce(ctx context.Context) {
 	for i, d := range devices {
 		cfgs[i] = d.toConfig()
 	}
+	p.hub.SetAllowedProtocols(resp.AllowedProtocols)
 	p.hub.Reconcile(cfgs)
 }
 

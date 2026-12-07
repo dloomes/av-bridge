@@ -89,6 +89,9 @@ type DeviceEntry struct {
 	// polls carries PollNow requests to the device's own goroutine, so an
 	// on-demand poll never runs alongside a scheduled one.
 	polls chan pollRequest
+	// blocked: the protocol isn't in the customer's adapter library, so
+	// Dev is a blockedDevice that only reports itself offline.
+	blocked bool
 }
 
 // pollRequest asks a device's goroutine to poll now and reply.
@@ -118,6 +121,9 @@ type Hub struct {
 	// spawned by Reconcile derive from this, not from any tick-scoped context,
 	// so they outlive the puller's call.
 	runCtx context.Context
+	// allowed is the customer's adapter library (protocols this Collector
+	// may run); nil allows every protocol. See SetAllowedProtocols.
+	allowed map[string]bool
 }
 
 func New(cfg *config.Config, cloudClient *cloud.Client, lensClient *lens.Client, st *store.Store) *Hub {
@@ -238,6 +244,16 @@ func (h *Hub) Reconcile(want []config.DeviceConfig) {
 			delete(h.devices, id)
 			continue
 		}
+		if entry.blocked != h.blockedLocked(wanted.Protocol) {
+			// The adapter library changed for this protocol: start the
+			// real adapter, or stop it and report it not enabled.
+			slog.Info("reconcile: adapter library changed, restarting device", "device", id,
+				"protocol", wanted.Protocol, "enabled", entry.blocked)
+			entry.Cancel()
+			_ = entry.Dev.Disconnect()
+			delete(h.devices, id)
+			continue
+		}
 		if configEqual(entry.Cfg, wanted) {
 			continue
 		}
@@ -278,10 +294,20 @@ func (h *Hub) Reconcile(want []config.DeviceConfig) {
 // spawnDevice creates an adapter, registers it, and starts its manage
 // goroutine. Caller must NOT hold h.mu.
 func (h *Hub) spawnDevice(dcfg config.DeviceConfig) {
-	dev, err := adapters.New(adapterConfig(dcfg), adapters.Deps{Lens: h.lens})
-	if err != nil {
-		slog.Error("failed to create adapter", "device", dcfg.ID, "error", err)
-		return
+	h.mu.RLock()
+	blocked := h.blockedLocked(dcfg.Protocol)
+	h.mu.RUnlock()
+	var dev device.Device
+	if blocked {
+		slog.Warn("device not started: adapter not enabled for this customer", "device", dcfg.ID, "protocol", dcfg.Protocol)
+		dev = newBlockedDevice(adapterConfig(dcfg))
+	} else {
+		var err error
+		dev, err = adapters.New(adapterConfig(dcfg), adapters.Deps{Lens: h.lens})
+		if err != nil {
+			slog.Error("failed to create adapter", "device", dcfg.ID, "error", err)
+			return
+		}
 	}
 	ctx := h.runCtx
 	if ctx == nil {
@@ -290,7 +316,7 @@ func (h *Hub) spawnDevice(dcfg config.DeviceConfig) {
 	devCtx, cancel := context.WithCancel(ctx)
 	polls := make(chan pollRequest)
 	h.mu.Lock()
-	h.devices[dcfg.ID] = &DeviceEntry{Dev: dev, Cfg: dcfg, Cancel: cancel, polls: polls}
+	h.devices[dcfg.ID] = &DeviceEntry{Dev: dev, Cfg: dcfg, Cancel: cancel, polls: polls, blocked: blocked}
 	h.mu.Unlock()
 	slog.Debug("reconcile: starting device", "device", dcfg.ID, "protocol", dcfg.Protocol)
 	go h.manageDevice(devCtx, dev, polls)

@@ -108,6 +108,8 @@ func TestIntegrationsAPI(t *testing.T) {
 
 	cust := q(`INSERT INTO customers (name) VALUES ('integ-api-fake') RETURNING id::text`)
 	other := q(`INSERT INTO customers (name) VALUES ('integ-api-other-fake') RETURNING id::text`)
+	enableAdapters(t, su, cust)
+	enableAdapters(t, su, other)
 	col := q(`INSERT INTO collectors (customer_id, bridge_collector_id, name, hmac_secret_enc, last_seen_at)
 	          VALUES ($1::uuid, 'ia-' || $1::text, 'ia', '\x00', now()) RETURNING id::text`, cust)
 	// Collector devices the picker must recognise by serial (case-insensitive) and MAC (any separator).

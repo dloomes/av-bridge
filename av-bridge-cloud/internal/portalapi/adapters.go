@@ -4,7 +4,9 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/dloomes/av-bridge-cloud/internal/adapterlib"
 	"github.com/dloomes/av-bridge-cloud/internal/adapters"
+	"github.com/dloomes/av-bridge-cloud/internal/portalauth"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -18,11 +20,20 @@ import (
 // The count join runs under RLS so cross-tenant leakage is impossible even
 // if a handler-level bug were to serve the wrong scope. Adapters with zero
 // devices still appear (this endpoint is a catalogue, not an inventory).
+//
+// Adapter library: customer users get only the adapters enabled for their
+// customer; Involve users get every adapter, each with its enabled flag.
 func (h *Handler) ListAdapters(w http.ResponseWriter, r *http.Request) {
+	p, _ := portalauth.From(r.Context())
 	cat := adapters.Catalogue()
 
 	counts := map[string]int{}
+	var enabled map[string]bool
 	ok := h.withTenant(w, r, func(ctx context.Context, tx pgx.Tx) error {
+		var err error
+		if enabled, err = adapterlib.Enabled(ctx, tx); err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, `
 			SELECT protocol, COUNT(*)::int
 			  FROM devices
@@ -47,9 +58,14 @@ func (h *Handler) ListAdapters(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	for i := range cat {
-		cat[i].DeviceCount = counts[cat[i].ID]
+	out := make([]adapters.Info, 0, len(cat))
+	for _, a := range cat {
+		a.DeviceCount = counts[a.ID]
+		a.Enabled = enabled[a.ID]
+		if a.Enabled || p.IsVendor {
+			out = append(out, a)
+		}
 	}
 
-	writeJSON(w, http.StatusOK, cat)
+	writeJSON(w, http.StatusOK, out)
 }

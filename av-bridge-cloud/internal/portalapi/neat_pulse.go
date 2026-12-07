@@ -123,7 +123,7 @@ func (h *Handler) neatKeyFor(p portalauth.Principal, in neatCredentials, cur *db
 func (h *Handler) TestNeatPulse(w http.ResponseWriter, r *http.Request) {
 	p, _ := portalauth.From(r.Context())
 	in, ok := decodeNeatBody(w, r)
-	if !ok {
+	if !ok || !h.requireAdapterEnabled(w, r, providerNeatPulse) {
 		return
 	}
 	cur, ok := h.loadIntegrationFor(w, r, providerNeatPulse)
@@ -149,7 +149,7 @@ func (h *Handler) TestNeatPulse(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) PutNeatPulse(w http.ResponseWriter, r *http.Request) {
 	p, _ := portalauth.From(r.Context())
 	in, ok := decodeNeatBody(w, r)
-	if !ok {
+	if !ok || !h.requireAdapterEnabled(w, r, providerNeatPulse) {
 		return
 	}
 	cur, ok := h.loadIntegrationFor(w, r, providerNeatPulse)

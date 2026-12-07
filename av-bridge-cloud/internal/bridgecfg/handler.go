@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/dloomes/av-bridge-cloud/internal/adapterlib"
 	"github.com/dloomes/av-bridge-cloud/internal/bridgeauth"
 	"github.com/dloomes/av-bridge-cloud/internal/collectorha"
 	"github.com/dloomes/av-bridge-cloud/internal/db"
@@ -99,6 +100,11 @@ type getResp struct {
 	// The bridge then never restarts on a cached device list: it waits for
 	// the cloud to confirm it holds the lease.
 	HA bool `json:"ha,omitempty"`
+	// AllowedProtocols is the customer's adapter library: the device
+	// protocols the Collector may run. Always sent, never null: an empty
+	// list means none are allowed. (A Collector given no field at all, by
+	// an older cloud, allows every protocol.)
+	AllowedProtocols []string `json:"allowed_protocols"`
 }
 
 // Get returns the current device config for the requesting collector, with
@@ -134,6 +140,7 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	var (
 		devices       []Device
 		configVersion int64
+		allowed       []string
 	)
 	err := h.store.WithTenant(r.Context(), col.CustomerID, func(tx pgx.Tx) error {
 		// Read the config version BEFORE the device set. A change that
@@ -144,6 +151,10 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 		if err := tx.QueryRow(r.Context(),
 			`SELECT config_version FROM collectors WHERE id = $1`, groupID,
 		).Scan(&configVersion); err != nil {
+			return err
+		}
+		var err error
+		if allowed, err = adapterlib.EnabledProtocols(r.Context(), tx); err != nil {
 			return err
 		}
 		if !serving {
@@ -225,7 +236,10 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	if err := h.store.TouchCollectorConfigPull(r.Context(), col.ID, configVersion, req.BridgeVersion, req.BridgeBuildTime, req.BridgeOS); err != nil {
 		h.log.Warn("touch collector config pull failed", "collector", col.ID, "error", err)
 	}
-	bridgeauth.WriteJSON(w, http.StatusOK, getResp{Devices: devices, HA: grouped})
+	if allowed == nil {
+		allowed = []string{}
+	}
+	bridgeauth.WriteJSON(w, http.StatusOK, getResp{Devices: devices, HA: grouped, AllowedProtocols: allowed})
 }
 
 type putReq struct {

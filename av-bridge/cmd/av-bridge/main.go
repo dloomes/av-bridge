@@ -369,15 +369,20 @@ func (p *program) run(ctx context.Context) error {
 	// "never seeded", and seeding from YAML must still work.
 	deviceCachePath := filepath.Join(filepath.Dir(cfg.Hub.StorePath), "devices-cache.bin")
 	primedFromCache := false
-	if cached, ok, err := cloudpull.LoadCache(deviceCachePath, cfg.Cloud.HMACSecret); err != nil {
+	var cachedAllowed *[]string
+	if cached, ok, err := cloudpull.LoadCacheWithAllowed(deviceCachePath, cfg.Cloud.HMACSecret); err != nil {
 		slog.Warn("device cache ignored", "path", deviceCachePath, "error", err)
-	} else if ok && len(cached) > 0 {
-		cfg.Devices = cached
+	} else if ok && len(cached.Devices) > 0 {
+		cfg.Devices = cached.Devices
+		// The adapter library from the same pull, so a restart without the
+		// cloud doesn't start adapters the customer hasn't got.
+		cachedAllowed = cached.AllowedProtocols
 		primedFromCache = true
-		slog.Info("devices loaded from cache of last cloud pull", "count", len(cached))
+		slog.Info("devices loaded from cache of last cloud pull", "count", len(cached.Devices))
 	}
 
 	h := hub.New(cfg, cloudClient, lensClient, st)
+	h.SetAllowedProtocols(cachedAllowed)
 
 	authCfg := api.AuthConfig{
 		Enabled:    cfg.API.Auth.Enabled,

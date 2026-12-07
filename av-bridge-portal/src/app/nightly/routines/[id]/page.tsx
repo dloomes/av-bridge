@@ -14,6 +14,7 @@ import { api } from "@/lib/api";
 import { hasPermission } from "@/lib/session";
 import type { NightlyRoutineDetail, UpdateNightlyRoutineBody } from "@/lib/api";
 import type { AdapterInfo, BuildingRow, DeviceSummary, NamedRow } from "@/lib/types";
+import { isAdapterEnabled } from "@/lib/types";
 import { groupRoomsByBuilding } from "@/lib/room-groups";
 import { RoutineDiagram } from "@/components/routine-builder/RoutineDiagram";
 import {
@@ -96,7 +97,8 @@ export default function RoutineEditorPage() {
   useEffect(() => {
     const ctrl = new AbortController();
     api.listDevices(ctrl.signal).then((d) => !ctrl.signal.aborted && setDevices(d)).catch(() => {});
-    api.listAdapters(ctrl.signal).then((a) => !ctrl.signal.aborted && setAdapters(a)).catch(() => {});
+    // Only adapters in the customer's adapter library.
+    api.listAdapters(ctrl.signal).then((a) => !ctrl.signal.aborted && setAdapters(a.filter(isAdapterEnabled))).catch(() => {});
     api.listRooms(ctrl.signal).then((r) => !ctrl.signal.aborted && setRooms(r)).catch(() => {});
     api.listBuildings(ctrl.signal).then((b) => !ctrl.signal.aborted && setBuildings(b)).catch(() => {});
     api.listLocations(ctrl.signal).then((l) => !ctrl.signal.aborted && setLocations(l)).catch(() => {});

@@ -117,6 +117,7 @@ func newFakePulse(t *testing.T) *fakePulse {
 func (e *env) neatTenant(org string, links map[string]string) tenantFixture {
 	enc, _ := e.cipher.Encrypt([]byte("fake-neat-key"))
 	cust := e.q(`INSERT INTO customers (name) VALUES ('neat-poller-fake') RETURNING id::text`)
+	e.exec(`INSERT INTO customer_adapters (customer_id, adapter_id) VALUES ($1, 'neat_pulse')`, cust)
 	integ := e.q(`INSERT INTO integrations (customer_id, provider, status, secret_enc, account_id)
 	              VALUES ($1, 'neat_pulse', 'connected', $2, $3) RETURNING id::text`, cust, enc, org)
 	f := tenantFixture{cust: cust, integ: integ, devs: map[string]string{}}

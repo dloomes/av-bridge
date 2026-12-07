@@ -184,11 +184,14 @@ type linkedDevice struct {
 const onlyCustomersSQL = `(COALESCE(cardinality($1::text[]), 0) = 0 OR customer_id::text = ANY($1))`
 
 // PollOnce does one pass over every integration of every provider the poller
-// reads. A failure on one integration never stops the others.
+// reads. A failure on one integration never stops the others. Integrations
+// whose provider isn't in the customer's adapter library are skipped.
 func (p *Poller) PollOnce(ctx context.Context) error {
 	rows, err := p.admin.Query(ctx, `
 		SELECT id::text, customer_id::text, provider, status, COALESCE(client_id, ''), COALESCE(account_id, ''), secret_enc, allow_tagging
-		  FROM integrations WHERE provider IN ('`+ProviderPolyLens+`', '`+ProviderNeatPulse+`')
+		  FROM integrations i WHERE provider IN ('`+ProviderPolyLens+`', '`+ProviderNeatPulse+`')
+		   AND EXISTS (SELECT 1 FROM customer_adapters ca
+		                WHERE ca.customer_id = i.customer_id AND ca.adapter_id = i.provider)
 		   AND `+db.CustomerActiveSQL("customer_id")+`
 		   AND `+onlyCustomersSQL, p.onlyCustomers)
 	if err != nil {

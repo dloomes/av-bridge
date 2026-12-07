@@ -56,6 +56,7 @@ func TestDeviceSubscriptionModeRoundTrip(t *testing.T) {
 		return s
 	}
 	cust := q(`INSERT INTO customers (name) VALUES ('tesira-subs') RETURNING id::text`)
+	enableAdapters(t, su, cust)
 	col := q(`INSERT INTO collectors (customer_id, bridge_collector_id, name, hmac_secret_enc)
 	          VALUES ($1::uuid, 'ts-' || $1::text, 'ts', '\x00') RETURNING id::text`, cust)
 

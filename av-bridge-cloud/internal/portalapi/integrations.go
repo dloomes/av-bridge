@@ -21,6 +21,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/dloomes/av-bridge-cloud/internal/adapterlib"
 	"github.com/dloomes/av-bridge-cloud/internal/audit"
 	"github.com/dloomes/av-bridge-cloud/internal/db"
 	"github.com/dloomes/av-bridge-cloud/internal/integrations/polylens"
@@ -59,6 +60,10 @@ type integrationView struct {
 	LastSuccessAt *time.Time `json:"last_success_at,omitempty"`
 	LastError     string     `json:"last_error,omitempty"`
 	LinkedDevices int        `json:"linked_devices"`
+	// Enabled: the integration is in the customer's adapter library.
+	// Customers are only sent enabled ones; providers outside the library
+	// (ServiceNow, coming soon) are always true.
+	Enabled bool `json:"enabled"`
 }
 
 func viewOf(i db.Integration, linked int) integrationView {
@@ -74,8 +79,12 @@ func (h *Handler) ListIntegrations(w http.ResponseWriter, r *http.Request) {
 	var rows []db.Integration
 	var linked map[string]int
 	var snow bool
+	var enabled map[string]bool
 	if !h.withTenant(w, r, func(ctx context.Context, tx pgx.Tx) error {
 		var err error
+		if enabled, err = adapterlib.Enabled(ctx, tx); err != nil {
+			return err
+		}
 		if rows, linked, err = db.ListIntegrations(ctx, tx); err != nil {
 			return err
 		}
@@ -102,13 +111,21 @@ func (h *Handler) ListIntegrations(w http.ResponseWriter, r *http.Request) {
 	if snow {
 		snStatus = "connected"
 	}
-	writeJSON(w, http.StatusOK, []integrationView{
-		lens,
-		neat,
-		{Provider: "servicenow", Status: snStatus},
-		{Provider: "logitech_sync", Status: "coming_soon"},
-		{Provider: "microsoft_365", Status: "coming_soon"},
-	})
+	p, _ := portalauth.From(r.Context())
+	out := []integrationView{}
+	for _, v := range []integrationView{lens, neat} {
+		v.Enabled = enabled[v.Provider]
+		// Customers don't see integrations outside their adapter library.
+		if v.Enabled || p.IsVendor {
+			out = append(out, v)
+		}
+	}
+	out = append(out,
+		integrationView{Provider: "servicenow", Status: snStatus, Enabled: true},
+		integrationView{Provider: "logitech_sync", Status: "coming_soon", Enabled: true},
+		integrationView{Provider: "microsoft_365", Status: "coming_soon", Enabled: true},
+	)
+	writeJSON(w, http.StatusOK, out)
 }
 
 type lensAccountOut struct {
@@ -202,7 +219,7 @@ func (h *Handler) credentialsFor(p portalauth.Principal, in lensCredentials, cur
 func (h *Handler) TestPolyLens(w http.ResponseWriter, r *http.Request) {
 	p, _ := portalauth.From(r.Context())
 	in, ok := decodeLensBody(w, r)
-	if !ok {
+	if !ok || !h.requireAdapterEnabled(w, r, providerPolyLens) {
 		return
 	}
 	cur, ok := h.loadIntegration(w, r)
@@ -258,7 +275,7 @@ func integrationSnapshot(i *db.Integration) map[string]any {
 func (h *Handler) PutPolyLens(w http.ResponseWriter, r *http.Request) {
 	p, _ := portalauth.From(r.Context())
 	in, ok := decodeLensBody(w, r)
-	if !ok {
+	if !ok || !h.requireAdapterEnabled(w, r, providerPolyLens) {
 		return
 	}
 	cur, ok := h.loadIntegration(w, r)
@@ -344,10 +361,20 @@ func (h *Handler) saveIntegration(w http.ResponseWriter, r *http.Request, cur *d
 	}
 	var saved *db.Integration
 	var linked int
-	stale := false
+	stale, adapterOff := false, false
 	if !h.withTenant(w, r, func(ctx context.Context, tx pgx.Tx) error {
 		if h.beforeIntegrationWrite != nil {
 			h.beforeIntegrationWrite()
+		}
+		// Adapter library, checked again under lock: Involve may have
+		// switched the integration off since the request started.
+		on, err := adapterlib.IsEnabled(ctx, tx, next.Provider)
+		if err != nil {
+			return err
+		}
+		if !on {
+			adapterOff = true
+			return nil
 		}
 		before, err := db.GetIntegrationForUpdate(ctx, tx, next.Provider)
 		if err != nil {
@@ -376,6 +403,10 @@ func (h *Handler) saveIntegration(w http.ResponseWriter, r *http.Request, cur *d
 			Before: integrationSnapshot(before), After: integrationSnapshot(saved),
 		}))
 	}) {
+		return
+	}
+	if adapterOff {
+		writeErr(w, http.StatusBadRequest, adapterlib.NotEnabledMsg)
 		return
 	}
 	if stale {

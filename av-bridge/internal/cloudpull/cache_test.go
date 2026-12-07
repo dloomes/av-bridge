@@ -1,6 +1,7 @@
 package cloudpull
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -16,7 +17,7 @@ func TestCacheRoundTrip(t *testing.T) {
 		Address: "10.0.0.5", Password: "s3cret", PollRate: 30,
 		Tags: map[string]string{"room": "boardroom"},
 	}}
-	if err := saveCache(path, "secret-a", in, false); err != nil {
+	if err := saveCache(path, "secret-a", in, false, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -40,7 +41,7 @@ func TestCacheRoundTrip(t *testing.T) {
 
 func TestCacheFromAnotherSecretIsIgnored(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "devices-cache.bin")
-	if err := saveCache(path, "old-secret", []wireDevice{{ID: "d"}}, false); err != nil {
+	if err := saveCache(path, "old-secret", []wireDevice{{ID: "d"}}, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok, err := LoadCache(path, "new-secret"); ok || err == nil {
@@ -59,10 +60,60 @@ func TestMissingCache(t *testing.T) {
 // after a restart it waits for the cloud to confirm it holds the lease.
 func TestCacheOfGroupMemberIsNotPrimed(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "devices-cache.bin")
-	if err := saveCache(path, "s", []wireDevice{{ID: "d"}}, true); err != nil {
+	if err := saveCache(path, "s", []wireDevice{{ID: "d"}}, true, nil); err != nil {
 		t.Fatal(err)
 	}
 	if devs, ok, err := LoadCache(path, "s"); ok || err != nil || devs != nil {
 		t.Fatalf("group member cache: ok=%v err=%v devs=%v, want unused", ok, err, devs)
+	}
+}
+
+// The cloud's allowed_protocols: absent (an older cloud) and null mean
+// "allow all" (nil), an empty list means "allow none" (non-nil, empty).
+func TestAllowedProtocolsAbsentVsEmpty(t *testing.T) {
+	cases := []struct {
+		body    string
+		wantNil bool
+		wantLen int
+	}{
+		{`{"devices":[]}`, true, 0},
+		{`{"devices":[],"allowed_protocols":null}`, true, 0},
+		{`{"devices":[],"allowed_protocols":[]}`, false, 0},
+		{`{"devices":[],"allowed_protocols":["fake","ping"]}`, false, 2},
+	}
+	for _, c := range cases {
+		var r getResp
+		if err := json.Unmarshal([]byte(c.body), &r); err != nil {
+			t.Fatal(err)
+		}
+		if (r.AllowedProtocols == nil) != c.wantNil {
+			t.Errorf("%s: nil = %v, want %v", c.body, r.AllowedProtocols == nil, c.wantNil)
+			continue
+		}
+		if r.AllowedProtocols != nil && len(*r.AllowedProtocols) != c.wantLen {
+			t.Errorf("%s: len %d, want %d", c.body, len(*r.AllowedProtocols), c.wantLen)
+		}
+	}
+}
+
+// The cache keeps the adapter library with the devices, keeping absent
+// distinct from empty, so a restart without the cloud honours it.
+func TestCacheKeepsAllowedProtocols(t *testing.T) {
+	dir := t.TempDir()
+	devs := []wireDevice{{ID: "d", Protocol: "fake"}}
+	for name, allowed := range map[string]*[]string{
+		"absent": nil, "empty": {}, "list": {"fake"},
+	} {
+		path := filepath.Join(dir, name)
+		if err := saveCache(path, "s", devs, false, allowed); err != nil {
+			t.Fatal(err)
+		}
+		got, ok, err := LoadCacheWithAllowed(path, "s")
+		if err != nil || !ok || len(got.Devices) != 1 {
+			t.Fatalf("%s: ok=%v err=%v devices=%d", name, ok, err, len(got.Devices))
+		}
+		if !reflect.DeepEqual(got.AllowedProtocols, allowed) {
+			t.Errorf("%s: allowed %v, want %v", name, got.AllowedProtocols, allowed)
+		}
 	}
 }

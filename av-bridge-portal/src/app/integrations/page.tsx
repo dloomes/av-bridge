@@ -14,7 +14,7 @@ import { NeatConnectForm } from "@/components/integrations/neat-connect-form";
 import { useSession } from "@/hooks/useSession";
 import { api } from "@/lib/api";
 import { apiMessage } from "@/lib/api-error";
-import type { Integration, IntegrationProvider } from "@/lib/types";
+import { isAdapterEnabled, type Integration, type IntegrationProvider } from "@/lib/types";
 import { hasPermission } from "@/lib/session";
 import { formatRelative } from "@/lib/utils";
 
@@ -71,6 +71,14 @@ export default function IntegrationsPage() {
   }, [load]);
 
   const byProvider = (p: IntegrationProvider) => items?.find((i) => i.provider === p) ?? null;
+  // Adapter library: Poly Lens and Neat Pulse show only when Involve has
+  // enabled them for this customer (the API leaves them out for customers;
+  // Involve users see them marked as not enabled).
+  const visibleVendors = VENDORS.filter((v) => {
+    if (!isManaged(v.provider)) return true;
+    const i = byProvider(v.provider);
+    return i !== null && (isVendor || isAdapterEnabled(i));
+  });
   const current = editing ? byProvider(editing) : null;
   const currentConnected = current?.status === "connected" || current?.status === "error";
   const vendorName = editing ? MANAGED[editing] : "";
@@ -110,7 +118,7 @@ export default function IntegrationsPage() {
         ) : (
           items && (
             <div className="grid gap-3 sm:grid-cols-2">
-              {VENDORS.map((v) => (
+              {visibleVendors.map((v) => (
                 <IntegrationCard
                   key={v.provider}
                   vendor={v}
@@ -240,9 +248,13 @@ function IntegrationCard({
   const isServiceNow = vendor.provider === "servicenow";
   const connected = status === "connected";
   const active = connected || status === "error";
+  // Not in the customer's adapter library (only Involve users see this).
+  const notEnabled = isLens && !!integration && !isAdapterEnabled(integration);
 
   let pill: React.ReactNode;
-  if (status === "coming_soon") {
+  if (notEnabled) {
+    pill = <Badge variant="secondary">Not in adapter library</Badge>;
+  } else if (status === "coming_soon") {
     pill = <Badge variant="secondary">Coming soon</Badge>;
   } else if (connected) {
     pill = <Badge variant="success">Connected</Badge>;
@@ -262,6 +274,7 @@ function IntegrationCard({
   } else if (isServiceNow) {
     summary = connected ? "via Alert channels" : "Set up under Alert channels";
   }
+  if (notEnabled) summary = "Switch it on in the Adapter library first";
 
   return (
     <Card>
@@ -287,7 +300,7 @@ function IntegrationCard({
         {status === "error" && integration?.last_error && (
           <p className="text-xs break-words [color:hsl(var(--warning))]">{integration.last_error}</p>
         )}
-        {isLens && canManage && (
+        {isLens && canManage && !notEnabled && (
           <Button size="sm" variant={active ? "outline" : "default"} onClick={onManage}>
             {active ? "Manage" : "Connect"}
           </Button>
