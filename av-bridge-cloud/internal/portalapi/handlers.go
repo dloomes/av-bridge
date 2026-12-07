@@ -55,6 +55,16 @@ type Handler struct {
 	// beforeIntegrationWrite runs inside an integration PUT's write transaction before
 	// the row is locked; tests use it to change the row between read and write.
 	beforeIntegrationWrite func()
+	// allowFakeAdapter lets Involve switch the test-only fake adapter on
+	// (ALLOW_FAKE_ADAPTER=true).
+	allowFakeAdapter bool
+}
+
+// SetAllowFakeAdapter lets Involve users switch the test-only fake adapter
+// on in an adapter library (dev and test environments).
+func (h *Handler) SetAllowFakeAdapter(allow bool) *Handler {
+	h.allowFakeAdapter = allow
+	return h
 }
 
 // SetCustomerSSO records whether customer Microsoft sign-in is configured.

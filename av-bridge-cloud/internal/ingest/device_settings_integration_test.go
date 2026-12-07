@@ -6,6 +6,7 @@ package ingest
 // docker line).
 
 import (
+	"errors"
 	"context"
 	"io"
 	"log/slog"
@@ -206,6 +207,10 @@ func TestLastOnlineAt(t *testing.T) {
 	          VALUES ($1::uuid, 'lo-' || $1::text, 'lo', '\x00') RETURNING id::text`, cust).Scan(&col); err != nil {
 		t.Fatal(err)
 	}
+	// Telemetry only creates devices whose adapter is in the library.
+	if _, err := su.Exec(ctx, `INSERT INTO customer_adapters (customer_id, adapter_id) VALUES ($1, 'sony_bravia')`, cust); err != nil {
+		t.Fatal(err)
+	}
 	push := func(status string, at time.Time) {
 		t.Helper()
 		if err := st.WithTenant(ctx, cust, func(tx pgx.Tx) error {
@@ -240,5 +245,80 @@ func TestLastOnlineAt(t *testing.T) {
 	push("online", t0.Add(30*time.Second)) // a late, older reading doesn't move it back
 	if on, _ := times(); on == nil || !on.Equal(t0.Add(time.Minute)) {
 		t.Errorf("older online reading moved last_online_at to %v", on)
+	}
+}
+
+// Adapter library: telemetry creates a new device only when its protocol
+// is enabled for the customer. Existing devices keep updating.
+func TestTelemetryCreatesOnlyEnabledProtocols(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL not set — skipping adapter library ingest test")
+	}
+	ctx := context.Background()
+	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+	if err := db.Migrate(ctx, dsn, quiet); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	su, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer su.Close(ctx)
+	as := func(user, pass string) string {
+		u, _ := url.Parse(dsn)
+		u.User = url.UserPassword(user, pass)
+		return u.String()
+	}
+	st, err := db.New(ctx, as("app_admin", "app_admin_dev"), as("app_tenant", "app_tenant_dev"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	var cust, col string
+	if err := su.QueryRow(ctx, `INSERT INTO customers (name) VALUES ('ingest-library') RETURNING id::text`).Scan(&cust); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := su.Exec(ctx, `INSERT INTO customer_adapters (customer_id, adapter_id) VALUES ($1, 'ping')`, cust); err != nil {
+		t.Fatal(err)
+	}
+	if err := su.QueryRow(ctx, `INSERT INTO collectors (customer_id, bridge_collector_id, name, hmac_secret_enc)
+	          VALUES ($1::uuid, 'il-' || $1::text, 'il', '\x00') RETURNING id::text`, cust).Scan(&col); err != nil {
+		t.Fatal(err)
+	}
+	// An existing device whose protocol isn't (or is no longer) enabled.
+	if _, err := su.Exec(ctx, `INSERT INTO devices (customer_id, collector_id, reported_id, protocol)
+	          VALUES ($1, $2, 'old-sony', 'sony_bravia')`, cust, col); err != nil {
+		t.Fatal(err)
+	}
+	push := func(reported, protocol string) string {
+		t.Helper()
+		var id string
+		if err := st.WithTenant(ctx, cust, func(tx pgx.Tx) error {
+			var err error
+			id, err = upsertDeviceFromTelemetry(ctx, tx, cust, col, telemetryDTO{
+				DeviceID: reported, Protocol: protocol, Status: "online", Timestamp: time.Now(),
+			})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			return err
+		}); err != nil {
+			t.Fatalf("upsert %s: %v", reported, err)
+		}
+		return id
+	}
+	if id := push("new-sony", "sony_bravia"); id != "" {
+		t.Errorf("telemetry created a device with a disabled protocol (%s)", id)
+	}
+	if id := push("new-ping", "ping"); id == "" {
+		t.Error("telemetry with an enabled protocol should create the device")
+	}
+	if id := push("old-sony", "sony_bravia"); id == "" {
+		t.Error("an existing device should still update")
+	}
+	var n int
+	if err := su.QueryRow(ctx, `SELECT count(*) FROM devices WHERE customer_id = $1`, cust).Scan(&n); err != nil || n != 2 {
+		t.Errorf("devices = %d (%v), want 2", n, err)
 	}
 }

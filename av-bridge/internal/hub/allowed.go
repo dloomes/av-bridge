@@ -7,7 +7,12 @@ import (
 
 	"github.com/dloomes/av-bridge/internal/config"
 	"github.com/dloomes/av-bridge/internal/device"
+	"github.com/dloomes/av-bridge/internal/device/adapters"
 )
+
+// The adapter library check here is advisory: the Collector runs on
+// customer hardware, so the cloud also refuses to create devices with a
+// protocol outside the library (config seed and telemetry ingest).
 
 // NotEnabledMsg is what a device reports when its protocol isn't in the
 // customer's adapter library. The cloud holds the same text
@@ -53,8 +58,10 @@ func (h *Hub) AllowedProtocols() ([]string, bool) {
 }
 
 // blockedLocked reports whether protocol may not run. Caller holds h.mu.
+// Only a protocol this Collector has an adapter for is blocked: an empty or
+// unknown one behaves as before (adapters.New fails and nothing is sent).
 func (h *Hub) blockedLocked(protocol string) bool {
-	return h.allowed != nil && !h.allowed[protocol]
+	return h.allowed != nil && protocol != "" && adapters.KnownProtocol(protocol) && !h.allowed[protocol]
 }
 
 // blockedDevice stands in for a device whose protocol isn't enabled: it

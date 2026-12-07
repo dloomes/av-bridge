@@ -250,6 +250,9 @@ func (p *Poller) syncOnce(ctx context.Context) {
 		return
 	}
 	devices := resp.Devices
+	// The adapter library applies to whatever runs next, including local
+	// devices left running after a seed below.
+	p.hub.SetAllowedProtocols(resp.AllowedProtocols)
 	if p.cachePath != "" {
 		if err := saveCache(p.cachePath, p.cfg.HMACSecret, devices, resp.HA, resp.AllowedProtocols); err != nil {
 			slog.Warn("device cache write failed", "path", p.cachePath, "error", err)
@@ -274,6 +277,9 @@ func (p *Poller) syncOnce(ctx context.Context) {
 			}
 			slog.Info("config seeded to cloud from local YAML", "count", len(local))
 			p.seeded = true
+			// Re-check the running devices against the adapter library
+			// (only devices whose allowed state changed restart).
+			p.hub.Reconcile(local)
 			// The just-seeded devices are already running locally from YAML — no
 			// reconcile needed this tick. Next tick will fetch them back and the
 			// diff will be a no-op.
@@ -293,7 +299,6 @@ func (p *Poller) syncOnce(ctx context.Context) {
 	for i, d := range devices {
 		cfgs[i] = d.toConfig()
 	}
-	p.hub.SetAllowedProtocols(resp.AllowedProtocols)
 	p.hub.Reconcile(cfgs)
 }
 

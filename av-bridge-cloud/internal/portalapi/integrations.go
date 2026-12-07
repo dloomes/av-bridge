@@ -488,6 +488,9 @@ func normMAC(s string) string {
 // the Teams Rooms in the stored Lens account, marked when already linked or
 // already monitored through a Collector (matched by serial number or MAC).
 func (h *Handler) ListPolyLensDevices(w http.ResponseWriter, r *http.Request) {
+	if !h.requireAdapterPicker(w, r, providerPolyLens) {
+		return
+	}
 	var cur *db.Integration
 	var links map[string]string
 	var idents []db.CollectorDeviceIdent

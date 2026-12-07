@@ -77,26 +77,49 @@ func TestAdapterLibraryMigrationSeed(t *testing.T) {
 		}
 		existing = append(existing, id)
 	}
+	// The first has a live fake device (test adapter), so it keeps fake; a
+	// deleted fake device on the second doesn't count.
+	for i, deleted := range []bool{false, true} {
+		var col string
+		if err := su.QueryRow(ctx, `INSERT INTO collectors (customer_id, bridge_collector_id, name, hmac_secret_enc)
+			VALUES ($1, $2, 'c', '\x00') RETURNING id::text`, existing[i], fmt.Sprintf("alm-%d", i)).Scan(&col); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := su.Exec(ctx, `INSERT INTO devices (customer_id, collector_id, reported_id, protocol, deleted_at)
+			VALUES ($1, $2, 'f', 'fake', CASE WHEN $3::bool THEN now() END)`, existing[i], col, deleted); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if _, err := su.Exec(ctx, `DELETE FROM schema_migrations WHERE version = 85`); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Migrate(ctx, dsn, quiet); err != nil {
 		t.Fatalf("re-run 0085: %v", err)
 	}
-	want := adapterlib.IDs()
-	slices.Sort(want)
-	for _, id := range existing {
-		if got := library(id); !slices.Equal(got, want) {
-			t.Errorf("existing customer %s library = %v\nwant every current adapter %v", id, got, want)
+	var want []string
+	for _, id := range adapterlib.IDs() {
+		if id != adapterlib.FakeID {
+			want = append(want, id)
 		}
 	}
-	// FORCE row level security is back on customers after the seed.
-	var forced bool
-	if err := su.QueryRow(ctx, `SELECT relforcerowsecurity FROM pg_class WHERE relname = 'customers'`).Scan(&forced); err != nil {
-		t.Fatal(err)
+	withFake := append(slices.Clone(want), adapterlib.FakeID)
+	slices.Sort(want)
+	slices.Sort(withFake)
+	if got := library(existing[0]); !slices.Equal(got, withFake) {
+		t.Errorf("customer with a fake device: library = %v\nwant %v", got, withFake)
 	}
-	if !forced {
-		t.Error("0085 left FORCE ROW LEVEL SECURITY off on customers")
+	if got := library(existing[1]); !slices.Equal(got, want) {
+		t.Errorf("customer without live fake devices: library = %v\nwant every adapter but fake %v", got, want)
+	}
+	// FORCE row level security is back on customers and devices.
+	for _, table := range []string{"customers", "devices"} {
+		var forced bool
+		if err := su.QueryRow(ctx, `SELECT relforcerowsecurity FROM pg_class WHERE relname = $1`, table).Scan(&forced); err != nil {
+			t.Fatal(err)
+		}
+		if !forced {
+			t.Errorf("0085 left FORCE ROW LEVEL SECURITY off on %s", table)
+		}
 	}
 
 	// A customer onboarded afterwards (vendor onboarding path) is empty.

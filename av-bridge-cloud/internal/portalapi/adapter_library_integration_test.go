@@ -103,6 +103,8 @@ func TestAdapterLibrary(t *testing.T) {
 	principals := map[string]portalauth.Principal{
 		"admin":  {UserID: "00000000-0000-0000-0000-0000000000b1", Email: "cust.admin@example.test", CustomerID: cust, Permissions: all, Role: "admin"},
 		"vendor": {UserID: "00000000-0000-0000-0000-0000000000b2", Email: "vendor.user@example.test", CustomerID: cust, IsVendor: true, Role: "operator"},
+		// An Involve user who hasn't picked a customer.
+		"vendor-unscoped": {UserID: "00000000-0000-0000-0000-0000000000b3", Email: "vendor.user@example.test", IsVendor: true, Role: "admin"},
 	}
 	mux := http.NewServeMux()
 	gate := func(perm string, f http.HandlerFunc) http.Handler { return portalauth.RequirePermission(perm)(f) }
@@ -116,6 +118,8 @@ func TestAdapterLibrary(t *testing.T) {
 	mux.Handle("PUT /api/v1/integrations/poly_lens", gate(portalauth.PermIntegrationManage, h.PutPolyLens))
 	mux.Handle("DELETE /api/v1/integrations/poly_lens", gate(portalauth.PermIntegrationManage, h.DeletePolyLens))
 	mux.Handle("PUT /api/v1/integrations/neat_pulse", gate(portalauth.PermIntegrationManage, h.PutNeatPulse))
+	mux.Handle("GET /api/v1/integrations/neat_pulse/devices", gate(portalauth.PermDeviceCRUD, h.ListNeatPulseDevices))
+	mux.Handle("GET /api/v1/integrations/poly_lens/devices", gate(portalauth.PermDeviceCRUD, h.ListPolyLensDevices))
 	call := func(who, method, path string, body any) (int, string) {
 		t.Helper()
 		var rdr io.Reader
@@ -185,7 +189,7 @@ func TestAdapterLibrary(t *testing.T) {
 	if code, _ := call("vendor", "PUT", "/api/v1/adapter-library/ping", map[string]any{}); code != 400 {
 		t.Errorf("missing enabled = %d, want 400", code)
 	}
-	for _, id := range []string{"ping", "fake", "poly_lens"} {
+	for _, id := range []string{"ping", "rest", "poly_lens"} {
 		if code, body := toggle("vendor", id, true); code != 200 {
 			t.Fatalf("vendor enable %s: %d %s", id, code, body)
 		}
@@ -201,7 +205,7 @@ func TestAdapterLibrary(t *testing.T) {
 			t.Errorf("customer view shows who enabled %s", it.ID)
 		}
 	}
-	if len(got) != 3 || !got["ping"] || !got["fake"] || !got["poly_lens"] {
+	if len(got) != 3 || !got["ping"] || !got["rest"] || !got["poly_lens"] {
 		t.Errorf("customer library after enabling = %v", got)
 	}
 	for _, it := range library("vendor").Items {
@@ -214,10 +218,10 @@ func TestAdapterLibrary(t *testing.T) {
 	// with the flag.
 	cat := catalogue("admin")
 	if len(cat) != 2 {
-		t.Errorf("customer catalogue = %d adapters, want 2 (ping, fake)", len(cat))
+		t.Errorf("customer catalogue = %d adapters, want 2 (ping, rest)", len(cat))
 	}
 	for _, a := range cat {
-		if !a.Enabled || (a.ID != "ping" && a.ID != "fake") {
+		if !a.Enabled || (a.ID != "ping" && a.ID != "rest") {
 			t.Errorf("customer catalogue entry %s enabled=%v", a.ID, a.Enabled)
 		}
 	}
@@ -226,7 +230,7 @@ func TestAdapterLibrary(t *testing.T) {
 		t.Errorf("vendor catalogue = %d, want %d", len(vcat), len(adapters.Catalogue()))
 	}
 	for _, a := range vcat {
-		if a.Enabled != (a.ID == "ping" || a.ID == "fake") {
+		if a.Enabled != (a.ID == "ping" || a.ID == "rest") {
 			t.Errorf("vendor catalogue %s enabled=%v", a.ID, a.Enabled)
 		}
 	}
@@ -267,7 +271,7 @@ func TestAdapterLibrary(t *testing.T) {
 		}
 	}
 	// Moving the device to another enabled protocol frees ping.
-	if code, body := call("admin", "PATCH", "/api/v1/devices/"+made.ID, map[string]any{"protocol": "fake"}); code != 200 {
+	if code, body := call("admin", "PATCH", "/api/v1/devices/"+made.ID, map[string]any{"protocol": "rest"}); code != 200 {
 		t.Fatalf("retype to enabled protocol: %d %s", code, body)
 	}
 	if code, body := toggle("vendor", "ping", false); code != 200 {
@@ -280,7 +284,7 @@ func TestAdapterLibrary(t *testing.T) {
 	if code, body := call("admin", "DELETE", "/api/v1/devices/"+made.ID, nil); code != 204 && code != 200 {
 		t.Fatalf("delete device: %d %s", code, body)
 	}
-	if code, body := toggle("vendor", "fake", false); code != 200 {
+	if code, body := toggle("vendor", "rest", false); code != 200 {
 		t.Errorf("disable after device deleted: %d %s", code, body)
 	}
 
@@ -307,10 +311,10 @@ func TestAdapterLibrary(t *testing.T) {
 	rows.Close()
 	want := []auditRow{
 		{"vendor.user@example.test", "ping", true, true},
-		{"vendor.user@example.test", "fake", true, true},
+		{"vendor.user@example.test", "rest", true, true},
 		{"vendor.user@example.test", "poly_lens", true, true},
 		{"vendor.user@example.test", "ping", false, true},
-		{"vendor.user@example.test", "fake", false, true},
+		{"vendor.user@example.test", "rest", false, true},
 	}
 	if len(audits) != len(want) {
 		t.Fatalf("audit rows = %+v, want %+v", audits, want)
@@ -334,6 +338,9 @@ func TestAdapterLibrary(t *testing.T) {
 	if code, body := call("admin", "PUT", "/api/v1/integrations/neat_pulse", map[string]any{"org_id": "org", "api_key": "k"}); code != 400 || !strings.Contains(body, adapterlib.NotEnabledMsg) {
 		t.Errorf("connect disabled integration: %d %s", code, body)
 	}
+	if code, body := call("admin", "GET", "/api/v1/integrations/neat_pulse/devices", nil); code != 403 {
+		t.Errorf("device picker of a disabled integration: %d %s", code, body)
+	}
 	// Poly Lens is on: it connects, and can't then be switched off.
 	if code, body := call("admin", "PUT", "/api/v1/integrations/poly_lens", map[string]any{"client_id": "c", "client_secret": fakeLensSecret, "account_id": "acct-a"}); code != 200 {
 		t.Fatalf("connect enabled integration: %d %s", code, body)
@@ -341,13 +348,75 @@ func TestAdapterLibrary(t *testing.T) {
 	if code, body := toggle("vendor", "poly_lens", false); code != 409 || !strings.Contains(body, "connected") {
 		t.Errorf("disable connected integration: %d %s", code, body)
 	}
+	// A Lens device, then disconnect: the linked device still holds it on.
+	code, body = call("admin", "POST", "/api/v1/devices", map[string]any{
+		"source": "poly_lens", "type": "teams_room", "platform": "windows", "external_id": "ext-free", "name": "Lens room"})
+	if code != 201 && code != 200 {
+		t.Fatalf("create Lens device: %d %s", code, body)
+	}
+	var lensDev struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal([]byte(body), &lensDev)
 	if code, body := call("admin", "DELETE", "/api/v1/integrations/poly_lens", nil); code != 204 {
 		t.Fatalf("disconnect: %d %s", code, body)
+	}
+	if code, body := toggle("vendor", "poly_lens", false); code != 409 || !strings.Contains(body, `"in_use":1`) {
+		t.Errorf("disable disconnected integration with a linked device: %d %s", code, body)
+	}
+	for _, it := range library("vendor").Items {
+		if it.ID == "poly_lens" && !it.Enabled {
+			t.Error("poly_lens switched off despite the refusal")
+		}
+	}
+	if code, body := call("admin", "DELETE", "/api/v1/devices/"+lensDev.ID, nil); code != 204 && code != 200 {
+		t.Fatalf("delete Lens device: %d %s", code, body)
 	}
 	if code, body := toggle("vendor", "poly_lens", false); code != 200 {
 		t.Errorf("disable disconnected integration: %d %s", code, body)
 	}
+	if code, body := call("admin", "GET", "/api/v1/integrations/poly_lens/devices", nil); code != 403 {
+		t.Errorf("device picker after switch-off: %d %s", code, body)
+	}
 	if code, body := call("admin", "PUT", "/api/v1/integrations/poly_lens", map[string]any{"client_id": "c", "client_secret": fakeLensSecret, "account_id": "acct-a"}); code != 400 || !strings.Contains(body, adapterlib.NotEnabledMsg) {
 		t.Errorf("reconnect after switch-off: %d %s", code, body)
+	}
+
+	// No customer picked: refused both ways.
+	for _, on := range []bool{true, false} {
+		if code, body := toggle("vendor-unscoped", "ping", on); code != 400 || !strings.Contains(body, "Pick a customer first") {
+			t.Errorf("unscoped vendor enabled=%v: %d %s", on, code, body)
+		}
+	}
+
+	// The fake adapter: hidden from customers, and Involve can only switch
+	// it on where ALLOW_FAKE_ADAPTER is set. Switching off always works.
+	if code, body := toggle("vendor", "fake", true); code != 400 {
+		t.Errorf("enable fake without the flag: %d %s", code, body)
+	}
+	h.SetAllowFakeAdapter(true)
+	if code, body := toggle("vendor", "fake", true); code != 200 {
+		t.Errorf("enable fake with the flag: %d %s", code, body)
+	}
+	for _, it := range library("admin").Items {
+		if it.ID == "fake" {
+			t.Error("customer library shows the fake adapter")
+		}
+	}
+	for _, a := range catalogue("admin") {
+		if a.ID == "fake" {
+			t.Error("customer catalogue shows the fake adapter")
+		}
+	}
+	var vendorSeesFake bool
+	for _, a := range catalogue("vendor") {
+		vendorSeesFake = vendorSeesFake || (a.ID == "fake" && a.Enabled)
+	}
+	if !vendorSeesFake {
+		t.Error("Involve should see fake, enabled")
+	}
+	h.SetAllowFakeAdapter(false)
+	if code, body := toggle("vendor", "fake", false); code != 200 {
+		t.Errorf("disable fake without the flag: %d %s", code, body)
 	}
 }

@@ -59,6 +59,7 @@ func TestMigrationSeedMatchesCatalogue(t *testing.T) {
 	now := IDs()
 	slices.Sort(now)
 	all := append(slices.Clone(knownAtMigration), addedAfterMigration...)
+	all = append(all, excludedFromSeed...)
 	slices.Sort(all)
 	if !slices.Equal(now, all) {
 		t.Fatalf("catalogue + integrations %v\nwant seeded + addedAfterMigration %v\n"+
@@ -78,6 +79,11 @@ var knownAtMigration = []string{
 	"aten_pdu", "mtr_windows", "netgear_m4250", "aurora_rxt", "aurora_vpx",
 	"aurora_dido", "crestron", "poly_videoos", "poly_tc", "cisco_roomos",
 	"cisco_tc", "philips_sicp", "nec_projector", "sony_bravia", "tesira",
-	"visca_over_ip", "rest", "websocket", "telnet", "serial", "ping", "fake",
+	"visca_over_ip", "rest", "websocket", "telnet", "serial", "ping",
 	"poly_lens", "neat_pulse",
 }
+
+// excludedFromSeed existed at migration time but isn't seeded for everyone:
+// the test-only fake adapter goes only to customers that already had fake
+// devices (a separate statement in 0085).
+var excludedFromSeed = []string{FakeID}

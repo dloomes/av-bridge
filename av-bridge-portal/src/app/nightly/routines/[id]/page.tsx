@@ -61,6 +61,13 @@ export default function RoutineEditorPage() {
   // renders the dropdowns with "Loading…"-style empty option.
   const [devices, setDevices] = useState<DeviceSummary[]>([]);
   const [adapters, setAdapters] = useState<AdapterInfo[]>([]);
+  // Adapters the builder offers: those in the customer's adapter library,
+  // plus any used by a device (so existing steps that target it keep their
+  // commands).
+  const routineAdapters = useMemo(() => {
+    const used = new Set(devices.map((d) => d.protocol).filter(Boolean));
+    return adapters.filter((a) => isAdapterEnabled(a) || used.has(a.id));
+  }, [adapters, devices]);
   const [rooms, setRooms] = useState<NamedRow[]>([]);
   const [buildings, setBuildings] = useState<BuildingRow[]>([]);
   const [locations, setLocations] = useState<NamedRow[]>([]);
@@ -97,8 +104,7 @@ export default function RoutineEditorPage() {
   useEffect(() => {
     const ctrl = new AbortController();
     api.listDevices(ctrl.signal).then((d) => !ctrl.signal.aborted && setDevices(d)).catch(() => {});
-    // Only adapters in the customer's adapter library.
-    api.listAdapters(ctrl.signal).then((a) => !ctrl.signal.aborted && setAdapters(a.filter(isAdapterEnabled))).catch(() => {});
+    api.listAdapters(ctrl.signal).then((a) => !ctrl.signal.aborted && setAdapters(a)).catch(() => {});
     api.listRooms(ctrl.signal).then((r) => !ctrl.signal.aborted && setRooms(r)).catch(() => {});
     api.listBuildings(ctrl.signal).then((b) => !ctrl.signal.aborted && setBuildings(b)).catch(() => {});
     api.listLocations(ctrl.signal).then((l) => !ctrl.signal.aborted && setLocations(l)).catch(() => {});
@@ -356,7 +362,7 @@ export default function RoutineEditorPage() {
                   onStepsChange={setUISteps}
                   disabled={inputsDisabled}
                   devices={devices}
-                  adapters={adapters}
+                  adapters={routineAdapters}
                 />
               ) : mode === "diagram" ? (
                 <RoutineDiagram

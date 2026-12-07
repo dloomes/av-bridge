@@ -103,3 +103,17 @@ func TestAllowedProtocolsChangeReevaluates(t *testing.T) {
 		t.Fatalf("after list removed: status %s", tel.Status)
 	}
 }
+
+// A device with no protocol or one this Collector doesn't know behaves as
+// before the adapter library: adapters.New fails, nothing runs and nothing
+// is reported, even when a list is in force.
+func TestAllowedProtocolsIgnoresEmptyAndUnknown(t *testing.T) {
+	h := newTestHub(t)
+	h.SetAllowedProtocols(&[]string{})
+	h.Reconcile([]config.DeviceConfig{{ID: "none"}, {ID: "odd", Protocol: "no_such_protocol"}})
+	for _, id := range []string{"none", "odd"} {
+		if h.GetDevice(id) != nil {
+			t.Errorf("%s: a blocked stand-in was started; want no device, as without a list", id)
+		}
+	}
+}

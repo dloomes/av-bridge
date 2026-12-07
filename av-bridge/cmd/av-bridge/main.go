@@ -372,13 +372,16 @@ func (p *program) run(ctx context.Context) error {
 	var cachedAllowed *[]string
 	if cached, ok, err := cloudpull.LoadCacheWithAllowed(deviceCachePath, cfg.Cloud.HMACSecret); err != nil {
 		slog.Warn("device cache ignored", "path", deviceCachePath, "error", err)
-	} else if ok && len(cached.Devices) > 0 {
-		cfg.Devices = cached.Devices
-		// The adapter library from the same pull, so a restart without the
-		// cloud doesn't start adapters the customer hasn't got.
+	} else if ok {
+		// The adapter library from the last pull, so a restart without the
+		// cloud doesn't start adapters the customer hasn't got (even when
+		// the cached device set is empty and the YAML is used).
 		cachedAllowed = cached.AllowedProtocols
-		primedFromCache = true
-		slog.Info("devices loaded from cache of last cloud pull", "count", len(cached.Devices))
+		if len(cached.Devices) > 0 {
+			cfg.Devices = cached.Devices
+			primedFromCache = true
+			slog.Info("devices loaded from cache of last cloud pull", "count", len(cached.Devices))
+		}
 	}
 
 	h := hub.New(cfg, cloudClient, lensClient, st)

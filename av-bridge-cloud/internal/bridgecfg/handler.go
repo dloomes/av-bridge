@@ -249,6 +249,8 @@ type putReq struct {
 
 type putResp struct {
 	Inserted int `json:"inserted"`
+	// Skipped: devices not seeded because their adapter isn't enabled.
+	Skipped int `json:"skipped,omitempty"`
 }
 
 // Put seeds the cloud's device set from the bridge's YAML on first run. Only
@@ -278,7 +280,7 @@ func (h *Handler) Put(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var inserted int
+	var inserted, skipped int
 	err := h.store.WithTenant(r.Context(), col.CustomerID, func(tx pgx.Tx) error {
 		var alreadySeededAt *string
 		if err := tx.QueryRow(r.Context(),
@@ -290,9 +292,22 @@ func (h *Handler) Put(w http.ResponseWriter, r *http.Request) {
 			return errAlreadySeeded
 		}
 
+		// Adapter library: only devices whose protocol is enabled for the
+		// customer are seeded. The Collector's own refusal to run others is
+		// advisory (it's on customer hardware); this is the cloud-side check.
+		enabled, err := adapterlib.Enabled(r.Context(), tx)
+		if err != nil {
+			return err
+		}
 		for _, d := range req.Devices {
 			if d.ID == "" {
 				return errMissingID
+			}
+			if !enabled[d.Protocol] {
+				h.log.Warn("config seed: device skipped, adapter not enabled for this customer",
+					"collector", col.ID, "device", d.ID, "protocol", d.Protocol)
+				skipped++
+				continue
 			}
 			userEnc, err := encryptOptional(h.cipher, d.Username)
 			if err != nil {
@@ -331,7 +346,7 @@ func (h *Handler) Put(w http.ResponseWriter, r *http.Request) {
 	})
 	switch err {
 	case nil:
-		bridgeauth.WriteJSON(w, http.StatusCreated, putResp{Inserted: inserted})
+		bridgeauth.WriteJSON(w, http.StatusCreated, putResp{Inserted: inserted, Skipped: skipped})
 	case errAlreadySeeded:
 		bridgeauth.WriteErr(w, http.StatusConflict,
 			"collector has already been seeded; edit via portal instead")

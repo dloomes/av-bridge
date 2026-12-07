@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/dloomes/av-bridge-cloud/internal/adapterlib"
 	"github.com/dloomes/av-bridge-cloud/internal/audit"
 	"github.com/dloomes/av-bridge-cloud/internal/db"
 	"github.com/dloomes/av-bridge-cloud/internal/portalauth"
@@ -141,8 +142,19 @@ func (h *Handler) insertLinkedDevice(w http.ResponseWriter, r *http.Request, cur
 		assetErr  error
 		stale     bool
 		tagging   bool
+		off       bool
 	)
 	if !h.withTenant(w, r, func(ctx context.Context, tx pgx.Tx) error {
+		// Adapter library, under lock: Involve may have switched the
+		// integration off since the request's pre-check.
+		on, err := adapterlib.IsEnabled(ctx, tx, cur.Provider)
+		if err != nil {
+			return err
+		}
+		if !on {
+			off = true
+			return nil
+		}
 		locked, err := db.GetIntegrationForUpdate(ctx, tx, cur.Provider)
 		if err != nil {
 			return err
@@ -213,6 +225,8 @@ func (h *Handler) insertLinkedDevice(w http.ResponseWriter, r *http.Request, cur
 		return "", false, false
 	}
 	switch {
+	case off:
+		writeErr(w, http.StatusBadRequest, adapterlib.NotEnabledMsg)
 	case stale:
 		writeErr(w, http.StatusConflict, "The integration changed; reload and try again")
 	case roomBad:

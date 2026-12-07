@@ -92,10 +92,9 @@ export default function AdaptersPage() {
     window.history.replaceState(null, "", url);
   };
 
-  // Only adapters in this customer's adapter library. Customers are only
-  // sent those; Involve users get every adapter and manage the library on
-  // its own page.
-  const all = useMemo(() => (data ?? []).filter(isAdapterEnabled), [data]);
+  // Customers are only sent the adapters in their adapter library. Involve
+  // users get every adapter, and those not in the library are marked.
+  const all = useMemo(() => data ?? [], [data]);
   const deviceTypes = useMemo(
     () => Array.from(new Set(all.flatMap((a) => a.device_types))).sort(),
     [all]
@@ -397,6 +396,11 @@ function AdapterRow({ adapter: a, onOpen }: { adapter: AdapterInfo; onOpen: () =
         <div className="flex items-baseline gap-2 min-w-0">
           <span className="font-medium leading-tight truncate">{a.name}</span>
           {a.vendor && <span className="text-xs text-muted-foreground truncate">{a.vendor}</span>}
+          {!isAdapterEnabled(a) && (
+            <Badge variant="secondary" className="shrink-0 text-[10px]">
+              Not in adapter library
+            </Badge>
+          )}
         </div>
         <p className="mt-0.5 text-xs text-muted-foreground line-clamp-1">{a.description}</p>
       </div>

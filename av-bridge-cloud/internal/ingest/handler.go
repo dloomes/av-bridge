@@ -333,6 +333,9 @@ func replayedTooLate(ts time.Time) bool {
 // that was moved off this collector (collector_device_tombstones, written
 // by the device move). The gate never blocks a device that exists here —
 // the EXISTS arm keeps the ON CONFLICT update path open for it.
+// A new device is also only created when its protocol is in the
+// customer's adapter library (or it has none: an event-only device, which
+// runs no adapter). Existing rows update as before.
 //
 // latest_status / latest_metrics / last_seen_at only move forward in time:
 // telemetry replayed from a bridge's spool, or straggling in from a
@@ -344,10 +347,18 @@ INSERT INTO devices (customer_id, collector_id, reported_id, name, type, protoco
 SELECT $1::uuid,$2::uuid,$3::text,$4::text,$5::text,$6::text,$7::text,$8::text,$9::text,$10::text,$11::text,$12::text,
        $13::jsonb,$14::text,$15::jsonb,$16::timestamptz,$17::jsonb,
        CASE WHEN $14::text = 'online' THEN $16::timestamptz END
- WHERE NOT EXISTS (SELECT 1 FROM collector_device_tombstones t
-                    WHERE t.collector_id = $2::uuid AND t.reported_id = $3::text)
-    OR EXISTS (SELECT 1 FROM devices d
+ WHERE EXISTS (SELECT 1 FROM devices d
                 WHERE d.collector_id = $2::uuid AND d.reported_id = $3::text)
+    OR (NOT EXISTS (SELECT 1 FROM collector_device_tombstones t
+                     WHERE t.collector_id = $2::uuid AND t.reported_id = $3::text)
+        -- Adapter library (migration 0085): a Collector may only create a
+        -- device whose protocol is enabled for the customer. The Collector's
+        -- own refusal to run one is advisory (it's on customer hardware);
+        -- this is the cloud-side check. A device with no protocol (first
+        -- seen through an event) uses no adapter, so it is still created.
+        AND ($6::text IS NULL
+             OR EXISTS (SELECT 1 FROM customer_adapters ca
+                         WHERE ca.customer_id = $1::uuid AND ca.adapter_id = $6::text)))
 ON CONFLICT (collector_id, reported_id) DO UPDATE SET
   -- name and type, like protocol, are the portal's: a Collector keeps
   -- running a renamed device without restarting it, so its telemetry

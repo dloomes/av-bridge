@@ -123,7 +123,7 @@ func (h *Handler) GetAdapterLibrary(w http.ResponseWriter, r *http.Request) {
 	out := libraryOut{CanManage: p.IsVendor, Items: []libraryItem{}}
 	add := func(it libraryItem) {
 		it.Enabled = st.enabled[it.ID]
-		if !it.Enabled && !p.IsVendor {
+		if !p.IsVendor && (!it.Enabled || adapterlib.HiddenFromCustomers(it.ID)) {
 			return
 		}
 		it.InUse = st.inUse[it.ID]
@@ -158,6 +158,10 @@ func (h *Handler) SetAdapterEnabled(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "Only Involve can change the adapter library")
 		return
 	}
+	if p.CustomerID == "" {
+		writeErr(w, http.StatusBadRequest, "Pick a customer first")
+		return
+	}
 	id := r.PathValue("adapter_id")
 	if !adapterlib.IsKnown(id) {
 		writeErr(w, http.StatusNotFound, "unknown adapter")
@@ -168,6 +172,12 @@ func (h *Handler) SetAdapterEnabled(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil || req.Enabled == nil {
 		writeErr(w, http.StatusBadRequest, `body must be {"enabled": true|false}`)
+		return
+	}
+	// The fake adapter is for testing: switching it on needs
+	// ALLOW_FAKE_ADAPTER. Switching it off is always allowed.
+	if *req.Enabled && id == adapterlib.FakeID && !h.allowFakeAdapter {
+		writeErr(w, http.StatusBadRequest, "The fake adapter is for testing and can't be switched on here")
 		return
 	}
 	actor := p.Email
@@ -211,6 +221,10 @@ func (h *Handler) SetAdapterEnabled(w http.ResponseWriter, r *http.Request) {
 				}
 				if integrationConnected(cur) {
 					connected = true
+					return nil
+				}
+				// Disconnected but still has linked devices: refused too.
+				if inUse > 0 {
 					return nil
 				}
 			} else {
@@ -274,6 +288,20 @@ func (h *Handler) adapterEnabled(w http.ResponseWriter, r *http.Request, id stri
 		return err
 	})
 	return enabled, ok
+}
+
+// requireAdapterPicker writes a 403 and returns false when the integration
+// is off for the caller's customer (its device picker isn't available).
+func (h *Handler) requireAdapterPicker(w http.ResponseWriter, r *http.Request, id string) bool {
+	enabled, ok := h.adapterEnabled(w, r, id)
+	if !ok {
+		return false
+	}
+	if !enabled {
+		writeErr(w, http.StatusForbidden, adapterlib.NotEnabledMsg)
+		return false
+	}
+	return true
 }
 
 // requireAdapterEnabled writes the 400 and returns false when the adapter is

@@ -29,6 +29,15 @@ const NotEnabledMsg = "That adapter isn't enabled for this customer"
 // copy of this text (internal/hub); keep the two the same.
 const CollectorBlockedMsg = "Adapter not enabled for this customer — ask Involve to enable it"
 
+// FakeID is the test-only fake adapter. Customers never see it in their
+// library or the catalogue; Involve may switch it on only where the cloud
+// allows it (ALLOW_FAKE_ADAPTER). Customers with fake devices when the
+// library was introduced keep it (migration 0085).
+const FakeID = "fake"
+
+// HiddenFromCustomers reports whether customer users must not be shown id.
+func HiddenFromCustomers(id string) bool { return id == FakeID }
+
 // Integration is a cloud integration that can be in the library. They are
 // run by the cloud's poller, not by Collectors.
 type Integration struct {

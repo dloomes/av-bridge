@@ -271,6 +271,9 @@ func neatName(e neatpulse.BasicEndpoint) string {
 // device is left out: it shows as that device's peripheral), marked when
 // already linked or already monitored through a Collector (serial match).
 func (h *Handler) ListNeatPulseDevices(w http.ResponseWriter, r *http.Request) {
+	if !h.requireAdapterPicker(w, r, providerNeatPulse) {
+		return
+	}
 	var cur *db.Integration
 	var links map[string]string
 	var idents []db.CollectorDeviceIdent

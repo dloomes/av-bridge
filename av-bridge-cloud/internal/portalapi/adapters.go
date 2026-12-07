@@ -62,7 +62,7 @@ func (h *Handler) ListAdapters(w http.ResponseWriter, r *http.Request) {
 	for _, a := range cat {
 		a.DeviceCount = counts[a.ID]
 		a.Enabled = enabled[a.ID]
-		if a.Enabled || p.IsVendor {
+		if p.IsVendor || (a.Enabled && !adapterlib.HiddenFromCustomers(a.ID)) {
 			out = append(out, a)
 		}
 	}

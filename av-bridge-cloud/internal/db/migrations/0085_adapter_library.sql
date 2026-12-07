@@ -12,6 +12,12 @@
 -- checks the list between the seed:begin and seed:end markers matches the
 -- catalogue and integrations of this commit. Don't edit the list later:
 -- new adapters must start off.
+--
+-- The test-only fake adapter is seeded only for customers that already have
+-- fake devices, so they keep working; nobody else gets it.
+
+-- Don't queue behind a long transaction on customers or devices on deploy.
+SET LOCAL lock_timeout = '5s';
 
 CREATE TABLE IF NOT EXISTS customer_adapters (
     customer_id uuid NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
@@ -22,10 +28,12 @@ CREATE TABLE IF NOT EXISTS customer_adapters (
     PRIMARY KEY (customer_id, adapter_id)
 );
 
--- customers has FORCE ROW LEVEL SECURITY and the migration role (the RDS
--- master) doesn't bypass it, so reading every customer needs FORCE lifted
--- inside this transaction (as 0068). It is back on before commit.
+-- customers and devices have FORCE ROW LEVEL SECURITY and the migration
+-- role (the RDS master) doesn't bypass it, so reading every customer and
+-- device needs FORCE lifted inside this transaction (as 0068). It is back
+-- on before commit.
 ALTER TABLE customers NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE devices NO FORCE ROW LEVEL SECURITY;
 
 INSERT INTO customer_adapters (customer_id, adapter_id)
 SELECT c.id, a.id
@@ -35,12 +43,19 @@ SELECT c.id, a.id
     'aten_pdu', 'mtr_windows', 'netgear_m4250', 'aurora_rxt', 'aurora_vpx',
     'aurora_dido', 'crestron', 'poly_videoos', 'poly_tc', 'cisco_roomos',
     'cisco_tc', 'philips_sicp', 'nec_projector', 'sony_bravia', 'tesira',
-    'visca_over_ip', 'rest', 'websocket', 'telnet', 'serial', 'ping', 'fake',
+    'visca_over_ip', 'rest', 'websocket', 'telnet', 'serial', 'ping',
     'poly_lens', 'neat_pulse'
     -- seed:end
  ]::text[]) AS a(id)
 ON CONFLICT DO NOTHING;
 
+INSERT INTO customer_adapters (customer_id, adapter_id)
+SELECT DISTINCT d.customer_id, 'fake'
+  FROM devices d
+ WHERE d.protocol = 'fake' AND d.deleted_at IS NULL
+ON CONFLICT DO NOTHING;
+
+ALTER TABLE devices FORCE ROW LEVEL SECURITY;
 ALTER TABLE customers FORCE ROW LEVEL SECURITY;
 
 -- Tenant isolation, as every tenant table. Customers read their own library;

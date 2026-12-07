@@ -78,6 +78,11 @@ type Config struct {
 	// anyone who knows a tenant id and a mapped group id can mint a principal.
 	AllowMockJWT bool
 
+	// AllowFakeAdapter lets Involve users switch the test-only `fake`
+	// adapter on in a customer's adapter library (ALLOW_FAKE_ADAPTER=true;
+	// anything else is off). Dev and test environments only.
+	AllowFakeAdapter bool
+
 	// Optional PoC bootstrap: seed a single tenant + collector on startup so the
 	// existing on-prem bridge can push without a registration UI yet.
 	BootstrapPoC    bool
@@ -342,6 +347,7 @@ func FromEnv() (Config, error) {
 		PoCPortalCustomerID:  getenv("POC_PORTAL_CUSTOMER_ID", "11111111-1111-1111-1111-111111111111"),
 		PoCPortalRole:        getenv("POC_PORTAL_ROLE", "admin"),
 		AllowMockJWT:         os.Getenv("ALLOW_MOCK_JWT") == "true",
+		AllowFakeAdapter:     os.Getenv("ALLOW_FAKE_ADAPTER") == "true",
 		BootstrapPoC:         os.Getenv("BOOTSTRAP_POC") == "true",
 		PoCBridgeID:          getenv("POC_BRIDGE_COLLECTOR_ID", "poc-collector-01"),
 		PoCCustomerName:      getenv("POC_CUSTOMER_NAME", "PoC Customer"),
