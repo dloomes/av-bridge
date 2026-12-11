@@ -12,7 +12,7 @@ require (
 	github.com/prometheus-community/pro-bing v0.9.1
 	go.bug.st/serial v1.8.0
 	golang.org/x/crypto v0.59.0
-	golang.org/x/sys v0.50.0
+	golang.org/x/sys v0.51.0
 	gopkg.in/yaml.v3 v3.0.1
 )
 
