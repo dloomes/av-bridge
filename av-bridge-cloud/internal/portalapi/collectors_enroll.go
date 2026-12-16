@@ -398,12 +398,22 @@ func (h *Handler) DeleteCollector(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tag, err := h.store.AdminPool().Exec(ctx,
+	// The cascade takes out every reading, event and log line the
+	// collector's devices ever sent, which can be far too much for one
+	// statement inside a request. Clear the bulky history in batches
+	// first, within a time budget; if the budget runs out, say so and let
+	// the user press Delete again to carry on (each press makes progress).
+	purgeCtx, cancelPurge := context.WithTimeout(r.Context(), deleteCollectorBudget)
+	defer cancelPurge()
+	if err := h.purgeCollectorHistory(purgeCtx, id); err != nil {
+		h.deleteCollectorFailed(purgeCtx, w, "purge", err)
+		return
+	}
+	tag, err := h.store.AdminPool().Exec(purgeCtx,
 		`DELETE FROM collectors WHERE id = $1 AND customer_id = $2`,
 		id, p.CustomerID)
 	if err != nil {
-		h.log.Error("delete collector: exec", "error", err)
-		writeErr(w, http.StatusInternalServerError, "internal error")
+		h.deleteCollectorFailed(purgeCtx, w, "exec", err)
 		return
 	}
 	if tag.RowsAffected() == 0 {
@@ -419,6 +429,60 @@ func (h *Handler) DeleteCollector(w http.ResponseWriter, r *http.Request) {
 		}))
 	})
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// deleteCollectorBudget bounds the time a delete spends clearing history
+// before it gives up for this request (kept under the portal proxy's
+// timeout). deleteCollectorBatch is the rows removed per statement.
+var (
+	deleteCollectorBudget = 20 * time.Second
+	deleteCollectorBatch  = 5000
+)
+
+// purgeCollectorHistory deletes, in batches, the history rows of a
+// collector and of all its devices (live devices were refused earlier, so
+// these are soft-deleted ones), leaving the final DELETE FROM collectors
+// little to cascade. The caller has already checked the collector belongs
+// to the principal's customer.
+func (h *Handler) purgeCollectorHistory(ctx context.Context, collectorID string) error {
+	// Each table and the rows of it that belong to the collector.
+	const byDevice = `device_id IN (SELECT id FROM devices WHERE collector_id = $1)`
+	steps := []struct{ table, where string }{
+		{"telemetry", byDevice},
+		{"events", byDevice},
+		{"telemetry_daily", byDevice},
+		{"alerts", byDevice},
+		{"commands", `collector_id = $1`},
+		{"collector_logs", `collector_id = $1`},
+	}
+	for _, s := range steps {
+		q := `DELETE FROM ` + s.table + ` WHERE ctid = ANY (ARRAY(
+		          SELECT ctid FROM ` + s.table + ` WHERE ` + s.where + ` LIMIT $2))`
+		for {
+			tag, err := h.store.AdminPool().Exec(ctx, q, collectorID, deleteCollectorBatch)
+			if err != nil {
+				return fmt.Errorf("%s: %w", s.table, err)
+			}
+			if tag.RowsAffected() < int64(deleteCollectorBatch) {
+				break
+			}
+		}
+	}
+	return nil
+}
+
+// deleteCollectorFailed reports a failed delete: out of time means "press
+// Delete again" (the batches already done stay done), anything else is an
+// internal error.
+func (h *Handler) deleteCollectorFailed(ctx context.Context, w http.ResponseWriter, step string, err error) {
+	if ctx.Err() != nil {
+		h.log.Warn("delete collector: out of time, partly cleared", "step", step, "error", err)
+		writeErr(w, http.StatusServiceUnavailable,
+			"Still clearing this collector's history. Press Delete again to carry on.")
+		return
+	}
+	h.log.Error("delete collector: "+step, "error", err)
+	writeErr(w, http.StatusInternalServerError, "internal error")
 }
 
 // updateCollectorReq — PATCH shape. Every field optional; only fields
