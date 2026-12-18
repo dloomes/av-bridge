@@ -476,6 +476,7 @@ func NewServer(addr string, ingest, adminCollectors http.Handler, portal *Portal
 		mux.Handle("POST /api/v1/users", wrapPerm(portalauth.PermUserCreate, portal.Portal.CreateUser))
 		mux.Handle("PATCH /api/v1/users/{id}", wrapPerm(portalauth.PermUserUpdate, portal.Portal.UpdateUser))
 		mux.Handle("POST /api/v1/users/{id}/reset-password", wrapPerm(portalauth.PermUserResetPassword, portal.Portal.ResetUserPassword))
+		mux.Handle("POST /api/v1/users/{id}/invite", wrapPerm(portalauth.PermUserResetPassword, portal.Portal.InviteUser))
 		// M4.1 break-glass. Vendor-only enforcement lives inside the
 		// handler because we want to reuse the /users route path (it
 		// composes with X-Customer-Scope and the customer-user CRUD

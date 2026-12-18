@@ -2442,9 +2442,17 @@ export const api = {
     request<UserRow[]>("/api/v1/users", { signal }),
 
   createUser: (body: CreateUserBody, signal?: AbortSignal) =>
-    request<{ id: string }>("/api/v1/users", {
+    request<{ id: string; invite_sent?: boolean; invite_error?: string }>("/api/v1/users", {
       method: "POST",
       body: JSON.stringify(body),
+      signal,
+    }),
+
+  // Emails the user a fresh set-password link (valid 7 days); earlier
+  // links stop working.
+  inviteUser: (id: string, signal?: AbortSignal) =>
+    request<void>(`/api/v1/users/${encodeURIComponent(id)}/invite`, {
+      method: "POST",
       signal,
     }),
 

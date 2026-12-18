@@ -393,6 +393,11 @@ func main() {
 		cipher,
 		cfg.CloudBaseURL,
 	).SetBrandedDomain(cfg.BrandedDomain)
+	// New users can be emailed a set-password link; the public handler
+	// owns the reset tokens and the branded portal address it needs.
+	if portalRoutes != nil {
+		portalRoutes.Portal.SetInviter(publicH)
+	}
 	publicRoutes := api.PublicRoutes{
 		Branding:               publicH.GetBranding,
 		PasswordResetRequest:   publicH.RequestReset,

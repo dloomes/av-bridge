@@ -46,6 +46,8 @@ type Handler struct {
 	portalBaseURL string
 	// brandedDomain is BRANDED_DOMAIN; empty = swap the first host label.
 	brandedDomain string
+	// inviteSend replaces the invite email sender in tests; nil = SMTP.
+	inviteSend inviteSender
 	// customerSSOEnabled mirrors "cloud is running with customer Entra
 	// SSO configured" — set by main.go from cfg.EntraCustomerClientID/
 	// Secret/RedirectURI presence. Combined with each customer's

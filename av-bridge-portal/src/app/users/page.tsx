@@ -68,6 +68,8 @@ export default function UsersPage() {
   const [editing, setEditing] = useState<{ mode: "create" | "edit"; existing?: UserRow } | null>(null);
   const [resetting, setResetting] = useState<UserRow | null>(null);
   const [deleting, setDeleting] = useState<UserRow | null>(null);
+  // Outcome of an invite email, shown above the list.
+  const [notice, setNotice] = useState<{ text: string; error?: boolean } | null>(null);
   // Break-glass sign-in link (M4.1). Populated after a successful mint;
   // rendering shows the URL + expiry countdown. Vendor-only in UI +
   // enforced server-side.
@@ -143,6 +145,26 @@ export default function UsersPage() {
           </div>
         </header>
 
+        {notice && (
+          <div
+            role="status"
+            className={`flex items-start justify-between gap-3 rounded-md border px-3 py-2 text-sm ${
+              notice.error
+                ? "border-destructive/30 bg-destructive/5 [color:hsl(var(--destructive))]"
+                : "border-emerald-500/30 bg-emerald-500/5 text-emerald-800 dark:text-emerald-300"
+            }`}
+          >
+            <span>{notice.text}</span>
+            <button
+              type="button"
+              onClick={() => setNotice(null)}
+              className="text-xs underline underline-offset-2 opacity-80 hover:opacity-100"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
         {loadError && (
           <div className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm [color:hsl(var(--destructive))]">
             {loadError}
@@ -207,8 +229,9 @@ export default function UsersPage() {
               rooms={rooms}
               canEditScope={!session.user?.is_scoped}
               onCancel={() => setEditing(null)}
-              onSaved={async () => {
+              onSaved={async (n) => {
                 setEditing(null);
+                setNotice(n ?? null);
                 await load();
               }}
             />
@@ -225,8 +248,9 @@ export default function UsersPage() {
             <ResetPasswordForm
               user={resetting}
               onCancel={() => setResetting(null)}
-              onDone={async () => {
+              onDone={async (n) => {
                 setResetting(null);
+                setNotice(n ?? null);
                 await load();
               }}
             />
@@ -458,7 +482,7 @@ function UserForm({
   // change physical scope, so the tree is shown read-only.
   canEditScope: boolean;
   onCancel: () => void;
-  onSaved: () => Promise<void> | void;
+  onSaved: (notice?: { text: string; error?: boolean }) => Promise<void> | void;
 }) {
   const [email, setEmail] = useState(existing?.email ?? "");
   const [fullName, setFullName] = useState(existing?.full_name ?? "");
@@ -469,6 +493,8 @@ function UserForm({
     existing ? userScope(existing) : EMPTY_SCOPE
   );
   const [password, setPassword] = useState("");
+  // New users are emailed a link to choose their own password by default.
+  const [sendInvite, setSendInvite] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -493,13 +519,24 @@ function UserForm({
       if (mode === "create") {
         const body: CreateUserBody = {
           email: email.trim(),
-          password,
+          ...(sendInvite ? { send_invite: true } : { password }),
           full_name: fullName.trim() || undefined,
           role_ids: Array.from(selectedRoles),
           // Restricted admins can't set scope; their new users inherit it.
           ...(canEditScope && !scopeIsEmpty(scope) ? scopeBody(scope) : {}),
         };
-        await api.createUser(body);
+        const res = await api.createUser(body);
+        if (sendInvite) {
+          await onSaved(
+            res.invite_sent
+              ? { text: `User added. We've emailed ${body.email} a link to set their password (valid for 7 days).` }
+              : {
+                  text: `User added, but the invite email couldn't be sent: ${res.invite_error ?? "unknown error"}. Use the key button on their row to try again.`,
+                  error: true,
+                }
+          );
+          return;
+        }
       } else if (existing) {
         const body: UpdateUserBody = {
           full_name: fullName.trim(),
@@ -670,6 +707,24 @@ function UserForm({
       </div>
 
       {mode === "create" && (
+        <label className="flex items-start gap-2 text-sm cursor-pointer">
+          <input
+            type="checkbox"
+            checked={sendInvite}
+            onChange={(e) => setSendInvite(e.target.checked)}
+            disabled={busy}
+            className="mt-0.5"
+          />
+          <span>
+            Email them a link to set their own password
+            <span className="block text-[11px] text-muted-foreground">
+              The link is valid for 7 days. Untick to set a password yourself and share it with them.
+            </span>
+          </span>
+        </label>
+      )}
+
+      {mode === "create" && !sendInvite && (
         <div className="space-y-1">
           <label htmlFor="uf-pw" className="text-xs font-medium text-muted-foreground">
             Initial password
@@ -711,11 +766,23 @@ function ResetPasswordForm({
 }: {
   user: UserRow;
   onCancel: () => void;
-  onDone: () => Promise<void> | void;
+  onDone: (notice?: { text: string; error?: boolean }) => Promise<void> | void;
 }) {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const sendLink = async () => {
+    setError(null);
+    setBusy(true);
+    try {
+      await api.inviteUser(user.id);
+      await onDone({ text: `We've emailed ${user.email} a link to set their password (valid for 7 days).` });
+    } catch (err) {
+      setError((err as Error).message);
+      setBusy(false);
+    }
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -737,9 +804,19 @@ function ResetPasswordForm({
           {error}
         </div>
       )}
+      <div className="rounded-md border p-3 space-y-2">
+        <p className="text-sm">
+          Email <span className="font-medium">{user.email}</span> a link to choose their own password. The link
+          is valid for 7 days and replaces any earlier one. Their current password keeps working until they use it.
+        </p>
+        <Button type="button" variant="outline" size="sm" onClick={sendLink} disabled={busy}>
+          {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+          Email a set-password link
+        </Button>
+      </div>
       <p className="text-sm text-muted-foreground">
-        This sets a new password for <span className="font-medium">{user.email}</span> and revokes every active
-        session they have. Share the new password out of band.
+        Or set a new password yourself. This revokes every active session they have; share the new password out
+        of band.
       </p>
       <div className="space-y-1">
         <label htmlFor="rp-pw" className="text-xs font-medium text-muted-foreground">

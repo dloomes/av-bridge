@@ -41,6 +41,8 @@ function ResetPasswordForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const token = searchParams.get("token")?.trim() ?? "";
+  // Invite emails for new users link here with invite=1.
+  const invite = searchParams.get("invite") === "1";
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -99,11 +101,11 @@ function ResetPasswordForm() {
                   aria-hidden="true"
                 />
                 <h1 className="text-2xl font-semibold tracking-tight">
-                  Password reset
+                  {invite ? "Password set" : "Password reset"}
                 </h1>
                 <p className="text-sm text-muted-foreground leading-relaxed">
-                  You&rsquo;ll be redirected to sign in with your new password
-                  in a moment.
+                  You&rsquo;ll be redirected to sign in with your{" "}
+                  {invite ? "" : "new "}password in a moment.
                 </p>
                 <Link
                   href="/sign-in"
@@ -131,11 +133,12 @@ function ResetPasswordForm() {
             ) : (
               <>
                 <h1 className="text-2xl font-semibold tracking-tight">
-                  Choose a new password
+                  {invite ? "Set your password" : "Choose a new password"}
                 </h1>
                 <p className="mt-2 text-sm text-muted-foreground leading-relaxed">
-                  For your security, all active sessions will be signed out
-                  once you set a new password.
+                  {invite
+                    ? "Choose the password you'll use to sign in. If this link has expired, ask the person who set up your account to send a new one."
+                    : "For your security, all active sessions will be signed out once you set a new password."}
                 </p>
 
                 <form onSubmit={onSubmit} className="mt-6 flex flex-col gap-4">
@@ -144,7 +147,7 @@ function ResetPasswordForm() {
                       htmlFor="password"
                       className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-muted-foreground"
                     >
-                      New password
+                      {invite ? "Password" : "New password"}
                     </label>
                     <input
                       id="password"
@@ -198,7 +201,7 @@ function ResetPasswordForm() {
                     }
                     className="mt-2 h-12 w-full text-[14.5px] font-medium"
                   >
-                    {submitting ? "Saving…" : "Set new password"}
+                    {submitting ? "Saving…" : invite ? "Set password" : "Set new password"}
                   </Button>
                 </form>
 

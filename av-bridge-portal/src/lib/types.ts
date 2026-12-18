@@ -731,7 +731,10 @@ export interface UserRow {
 // same "empty = unscoped" semantics, orthogonal to building scope.
 export interface CreateUserBody {
   email: string;
-  password: string;
+  // Optional when send_invite is set: the user chooses their own.
+  password?: string;
+  // Email the user a link to set their password (valid 7 days).
+  send_invite?: boolean;
   full_name?: string;
   role_ids: string[];
   building_scope_ids?: string[];

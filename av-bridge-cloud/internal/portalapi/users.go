@@ -2,6 +2,8 @@ package portalapi
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -131,6 +133,9 @@ func (h *Handler) ListUsers(w http.ResponseWriter, r *http.Request) {
 type createUserReq struct {
 	Email                string   `json:"email"`
 	Password             string   `json:"password"`
+	// SendInvite emails the user a link to set their own password. With it
+	// set, Password may be left empty.
+	SendInvite           bool     `json:"send_invite,omitempty"`
 	FullName             string   `json:"full_name,omitempty"`
 	RoleIDs              []string `json:"role_ids"`
 	BuildingScopeIDs     []string `json:"building_scope_ids,omitempty"`
@@ -169,11 +174,19 @@ func (h *Handler) CreateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Email = strings.ToLower(strings.TrimSpace(req.Email))
-	if req.Email == "" || req.Password == "" {
-		writeErr(w, http.StatusBadRequest, "email and password are required")
+	if req.Email == "" {
+		writeErr(w, http.StatusBadRequest, "email is required")
 		return
 	}
-	if len(req.Password) < 12 {
+	if req.Password == "" && !req.SendInvite {
+		writeErr(w, http.StatusBadRequest, "set a password or send an invite email")
+		return
+	}
+	if req.SendInvite && h.inviter == nil {
+		writeErr(w, http.StatusServiceUnavailable, "invite emails aren't set up on this server — set a password instead")
+		return
+	}
+	if req.Password != "" && len(req.Password) < 12 {
 		writeErr(w, http.StatusBadRequest, "password must be at least 12 characters")
 		return
 	}
@@ -202,7 +215,19 @@ func (h *Handler) CreateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), 10)
+	// An invited user with no password gets a random one nobody knows, so
+	// the account is password-capable (the set-password link needs that)
+	// but can't be signed into until they choose their own.
+	password := req.Password
+	if password == "" {
+		random, err := randomPassword()
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+		password = random
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), 10)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal error")
 		return
@@ -291,10 +316,111 @@ func (h *Handler) CreateUser(w http.ResponseWriter, r *http.Request) {
 				"location_scope_ids":       req.LocationScopeIDs,
 				"room_scope_ids":           req.RoomScopeIDs,
 				"full_name":                req.FullName,
+				"send_invite":              req.SendInvite,
 			}),
 		}))
 	})
-	writeJSON(w, http.StatusOK, map[string]string{"id": id})
+	resp := map[string]any{"id": id}
+	if req.SendInvite {
+		// The user exists whatever happens here; a failed send is reported
+		// so the admin can resend it from the users list.
+		if err := h.sendInvite(r.Context(), p, id); err != nil {
+			resp["invite_sent"] = false
+			resp["invite_error"] = inviteErrMessage(err)
+		} else {
+			resp["invite_sent"] = true
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// InviteUser — POST /api/v1/users/{id}/invite  (needs user.reset_password)
+//
+// Emails the user a link to set their password. Any earlier reset or
+// invite link they hold stops working. Their current password and
+// sessions are left alone until they use the link.
+func (h *Handler) InviteUser(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.requireCustomerScope(w, r)
+	if !ok {
+		return
+	}
+	if h.inviter == nil {
+		writeErr(w, http.StatusServiceUnavailable, "invite emails aren't set up on this server")
+		return
+	}
+	id := r.PathValue("id")
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	if err := h.guardManageUser(ctx, p, id); err != nil {
+		writeGuardErr(w, h, err)
+		return
+	}
+	var exists bool
+	if err := h.store.AdminPool().QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND customer_id = $2)`,
+		id, p.CustomerID).Scan(&exists); err != nil {
+		h.log.Error("invite user: lookup", "error", err)
+		writeErr(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	if !exists {
+		writeErr(w, http.StatusNotFound, "user not found")
+		return
+	}
+	if err := h.sendInvite(r.Context(), p, id); err != nil {
+		status := http.StatusBadGateway
+		if inviteNotEligible(err) {
+			status = http.StatusConflict
+		}
+		writeErr(w, status, inviteErrMessage(err))
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// sendInvite sends the invite email and audits it. Its own deadline: an
+// SMTP round-trip can outlast the 5s database budget.
+func (h *Handler) sendInvite(parent context.Context, p portalauth.Principal, userID string) error {
+	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
+	defer cancel()
+	if err := h.inviter.SendInvite(ctx, userID); err != nil {
+		if !inviteNotEligible(err) {
+			h.log.Error("invite user: send", "user_id", userID, "error", err)
+		}
+		return err
+	}
+	_ = h.store.WithTenantScope(parent, p.CustomerID, principalScope(p), func(tx pgx.Tx) error {
+		return audit.Record(parent, tx, p.CustomerID, stampActor(p, audit.Entry{
+			Action:     "user.invite",
+			TargetKind: "user", TargetID: userID,
+			After: mustJSON(map[string]any{"note": "set-password link emailed"}),
+		}))
+	})
+	return nil
+}
+
+// inviteNotEligible reports whether the inviter refused because the user
+// can't take a password (disabled, SSO-only tenant, Entra-only account).
+func inviteNotEligible(err error) bool {
+	var ne interface{ InviteNotEligible() bool }
+	return errors.As(err, &ne) && ne.InviteNotEligible()
+}
+
+// randomPassword is a password nobody knows, for invited users who haven't
+// chosen theirs yet.
+func randomPassword() (string, error) {
+	var b [32]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b[:]), nil
+}
+
+func inviteErrMessage(err error) string {
+	if inviteNotEligible(err) {
+		return err.Error()
+	}
+	return "the invite email couldn't be sent — try again from the users list"
 }
 
 type updateUserReq struct {

@@ -58,6 +58,21 @@ type Handler struct {
 	// allowFakeAdapter lets Involve switch the test-only fake adapter on
 	// (ALLOW_FAKE_ADAPTER=true).
 	allowFakeAdapter bool
+	// inviter emails new users a set-password link; nil = invites off.
+	inviter Inviter
+}
+
+// Inviter sends a user an email with a link to set their password
+// (publicapi.Handler implements it).
+type Inviter interface {
+	SendInvite(ctx context.Context, userID string) error
+}
+
+// SetInviter wires the invite email sender used by user creation and
+// POST /api/v1/users/{id}/invite.
+func (h *Handler) SetInviter(i Inviter) *Handler {
+	h.inviter = i
+	return h
 }
 
 // SetAllowFakeAdapter lets Involve users switch the test-only fake adapter
